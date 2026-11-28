@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+@MainActor
 protocol LCSelectContainerViewDelegate {
     func addContainers(containers: Set<String>)
 }
@@ -20,7 +21,7 @@ struct LCSelectContainerView : View{
     @EnvironmentObject private var sharedModel : SharedModel
     
     var body: some View {
-        NavigationView {
+        LCNavStack {
             List(selection: $multiSelection) {
                 ForEach(unusedContainers, id: \.folderName) { container in
                     VStack(alignment: .leading) {

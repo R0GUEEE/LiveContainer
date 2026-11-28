@@ -71,6 +71,7 @@ struct LCPath {
     }
 }
 
+@MainActor
 class SharedModel: ObservableObject {
     static let guestURLSchemesKey = "LCGuestURLSchemes"
     static let guestURLLaunchMapKey = "LCGuestURLLaunchMap"
@@ -325,38 +326,40 @@ class DataManager {
         model.syncSharedGuestURLIndex()
         LCPath.reconcileBackupPolicy()
     }
+@MainActor
+    var sourcesViewModel: AltStoreSourcesViewModel {
+        AltStoreSourcesViewModel.shared
+    }
 }
 
-class AlertHelper<T> : ObservableObject {
+@MainActor
+class AlertHelper<T: Sendable> : ObservableObject {
     @Published var show = false
-    private var result : T?
-    private var c : UnsafeContinuation<Void, Never>? = nil
+    private var continuation : CheckedContinuation<T?, Never>? = nil
     
     func open() async -> T? {
-        await withUnsafeContinuation { c in
-            self.c = c
-            Task { await MainActor.run {
-                self.show = true
-            }}
+        if let existing = continuation {
+            self.continuation = nil
+            existing.resume(returning: nil)
         }
-        return self.result
+        return await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            self.show = true
+        }
     }
     
     func close(result: T?) {
-        if let c {
-            self.result = result
-            c.resume()
-            self.c = nil
+        self.show = false
+        if let continuation {
+            self.continuation = nil
+            continuation.resume(returning: result)
         }
-        DispatchQueue.main.async {
-            self.show = false
-        }
-
     }
 }
 
 typealias YesNoHelper = AlertHelper<Bool>
 
+@MainActor
 class InputHelper : AlertHelper<String> {
     @Published var initVal = ""
     
@@ -525,7 +528,7 @@ extension NSNotification {
     static let InstallAppNotification = Notification.Name.init("InstallAppNotification")
 }
 
-public enum LCTabIdentifier: Hashable {
+public enum LCTabIdentifier: Hashable, Sendable {
     case sources
     case apps
     case tweaks
@@ -535,7 +538,7 @@ public enum LCTabIdentifier: Hashable {
 }
 
 
-enum BatchMoveError: LocalizedError {
+enum BatchMoveError: LocalizedError, Sendable {
     case emptySource(URL)
     case sourceDoesNotExist(URL)
     case sourceIsNotReachable(URL, underlying: Error)

@@ -624,7 +624,7 @@ struct LCSourcesView: View {
             }
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     if viewModel.isRefreshingAll {
                         ProgressView()
                     } else {
@@ -633,7 +633,7 @@ struct LCSourcesView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("lc.sources.addSource".loc, systemImage: "plus") {
                         isManagingSources = true
                     }
@@ -1015,7 +1015,7 @@ private struct LCSourceDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: Text("lc.sources.searchApps".loc))
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 if isAnyLoading {
                     ProgressView()
                 } else {

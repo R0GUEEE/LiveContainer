@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-struct LCFolderPath {
+struct LCFolderPath: Sendable {
     var path : URL
     var desc : String
 }
@@ -29,6 +29,7 @@ struct LCDataManagementView : View {
     
     @State var errorShow = false
     @State var errorInfo = ""
+    @State private var browsedExplorerRoot: LCFileExplorerRoot?
     @State var successShow = false
     @State var successInfo = ""
     @State private var backupPolicyRawValue: Int
@@ -131,31 +132,49 @@ struct LCDataManagementView : View {
                 }
             }
             
-            Section {
+            Section("Built-In File Explorer") {
                 ForEach(folderPaths, id:\.desc) { path in
                     HStack(spacing: 10) {
-                        Text(path.desc)
-                        Spacer()
+                        Button {
+                            browsedExplorerRoot = LCFileExplorerRoot(
+                                title: path.desc,
+                                rootURL: path.path,
+                                isReadOnly: path.desc == "LiveContainer Bundle",
+                                readOnlyReason: path.desc == "LiveContainer Bundle" ? "Signed App Bundle" : nil
+                            )
+                        } label: {
+                            HStack {
+                                Label(path.desc, systemImage: "folder.fill")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
                         if filzaInstalled {
                             Button {
                                 openInFilza(path: path.path)
                             } label: {
                                 Text("Filza")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderless)
                         }
                         Button {
                             copy(text: path.path.path)
                         } label: {
                             Image(systemName: "doc.on.doc")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderless)
                     }
                 }
             }
         }
         .navigationTitle("lc.settings.dataManagement".loc)
         .navigationBarTitleDisplayMode(.inline)
+        .lcNavigationDestination(item: $browsedExplorerRoot) { root in
+            LCFileExplorerView(root: root)
+        }
         .alert("lc.common.error".loc, isPresented: $errorShow){
         } message: {
             Text(errorInfo)

@@ -3,6 +3,7 @@ import CoreLocation
 import SwiftUI
 import UIKit
 
+@MainActor
 protocol LCAppModelDelegate {
     func closeNavigationView()
     func changeAppVisibility(app : LCAppModel)
@@ -71,7 +72,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
             appInfo.doUseLCBundleId = uiUseLCBundleId
         }
     }
-    
+
     @Published var uiFixFilePickerNew : Bool {
         didSet {
             appInfo.fixFilePickerNew = uiFixFilePickerNew
@@ -93,7 +94,6 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
             appInfo.enableBackgroundKeepAlive = uiEnableBackgroundKeepAlive
         }
     }
-    
     @Published var uiHideLiveContainer : Bool {
         didSet {
             appInfo.hideLiveContainer = uiHideLiveContainer
@@ -796,7 +796,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         if !appInfo.isLocked && appInfo.isHidden {
             appInfo.isLocked = true
         }
-        
+
         self.uiIsJITNeeded = appInfo.isJITNeeded
         self.uiHelperProcessesSupport = appInfo.helperProcessesSupport
         self.uiClassicMode = appInfo.classicMode
@@ -823,6 +823,9 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         self.uiTweakLoaderInjectFailed = appInfo.info()["LCTweakLoaderCantInject"] as? Bool ?? false
         self.uiDontLoadTweakLoader = appInfo.dontLoadTweakLoader
         self.uiDontSign = appInfo.dontSign
+        self.uiAutoCleanCacheOnLaunch = appInfo.autoCleanCacheOnLaunch
+        self.uiDebugModeEnabled = appInfo.debugModeEnabled
+        self.uiExportTweakSymbolsGlobally = appInfo.exportTweakSymbolsGlobally
         self.jitLaunchScriptJs = appInfo.jitLaunchScriptJs
         self.uiSelected32BitEmulator = appInfo.selected32BitEmulator ?? ""
         self.uiSpoofSDKVersion = appInfo.spoofSDKVersion
@@ -1478,12 +1481,11 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
                     URLQueryItem(name: "url", value: Data(urlStr.utf8).base64EncodedString())
                 ]
             }
-            if await UIApplication.shared.canOpenURL(openURLComp.url!) {
-                await UIApplication.shared.open(openURLComp.url!)
+            if let targetURL = openURLComp.url, await UIApplication.shared.open(targetURL) {
                 return
             }
         }
-        
+
         // find a free lc to run non-multitasking shared app. If none, ask user if they want to terminate all multitasking apps
         if MultitaskManager.isMultitasking() && !shouldMultitask {
             if self.uiIsShared {
@@ -1510,9 +1512,9 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
                     if let folderName = uiSelectedContainer?.folderName {
                         queryItems.append(URLQueryItem(name: "container-folder-name", value: folderName))
                     }
-                    
+
                     launchURLComp.queryItems = queryItems
-                    
+
                     if let url = launchURLComp.url {
                         await UIApplication.shared.open(url)
                     } else {
@@ -1526,7 +1528,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
                 return
             }
         }
-        
+
         await MainActor.run {
             isAppRunning = true
         }
@@ -1687,7 +1689,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         if appInfo.isLocked == newLockState {
             return
         }
-        
+
         if newLockState {
             appInfo.isLocked = true
             delegate?.appLaunchAvailabilityDidChange()
@@ -1703,7 +1705,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
                 uiIsLocked = true
                 return
             }
-            
+
             // auth pass, we need to cancel app's lock and hidden state
             appInfo.isLocked = false
             if appInfo.isHidden {
@@ -1711,8 +1713,9 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
             }
             delegate?.appLaunchAvailabilityDidChange()
         }
+        LCLaunchCatalogSync.syncFromSharedModel()
     }
-    
+
     func toggleHidden() async {
         delegate?.closeNavigationView()
         if appInfo.isHidden {
@@ -1723,8 +1726,9 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
             uiIsHidden = true
         }
         delegate?.changeAppVisibility(app: self)
+        LCLaunchCatalogSync.syncFromSharedModel()
     }
-    
+
     func loadSupportedLanguages() throws {
         let fm = FileManager.default
         if supportedLanguages != nil {
@@ -1782,6 +1786,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         toAppInfo.dontInjectTweakLoader = fromApp.appInfo.dontInjectTweakLoader
         toAppInfo.hideLiveContainer = fromApp.appInfo.hideLiveContainer
         toAppInfo.dontLoadTweakLoader = fromApp.appInfo.dontLoadTweakLoader
+        toAppInfo.dontSign = fromApp.appInfo.dontSign
         toAppInfo.doUseLCBundleId = fromApp.appInfo.doUseLCBundleId
         toAppInfo.fixFilePickerNew = fromApp.appInfo.fixFilePickerNew
         toAppInfo.fixLocalNotification = fromApp.appInfo.fixLocalNotification
@@ -1793,6 +1798,15 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         
         toAppInfo.multitaskSpecified = fromApp.appInfo.multitaskSpecified
         toAppInfo.classicMode = fromApp.appInfo.classicMode
+        toAppInfo.selected32BitEmulator = fromApp.appInfo.selected32BitEmulator
+        toAppInfo.remark = fromApp.appInfo.remark
+        toAppInfo.autoCleanCacheOnLaunch = fromApp.appInfo.autoCleanCacheOnLaunch
+        toAppInfo.lastAutoCleanDate = fromApp.appInfo.lastAutoCleanDate
+        toAppInfo.autoCleanTotalBytesSaved = fromApp.appInfo.autoCleanTotalBytesSaved
+        toAppInfo.debugModeEnabled = fromApp.appInfo.debugModeEnabled
+        toAppInfo.exportTweakSymbolsGlobally = fromApp.appInfo.exportTweakSymbolsGlobally
+        toAppInfo.sourceURL = fromApp.appInfo.sourceURL
+        toAppInfo.ignoredUpdateVersion = fromApp.appInfo.ignoredUpdateVersion
         
         toAppInfo.lastLaunched = fromApp.appInfo.lastLaunched
         

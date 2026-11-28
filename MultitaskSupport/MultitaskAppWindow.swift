@@ -92,6 +92,7 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     let hostScene: UIWindowScene?
     let onAppInitialize: (Int32, Error?) -> Void
     
+    @MainActor
     class Coordinator: NSObject, AppSceneViewControllerDelegate {
         let onExit: () -> Void
         let onAppInitialize: (Int32, Error?) -> Void
@@ -127,13 +128,23 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
                 }
             }
             // fix live resize
-            vc.contentView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            if !vc.emulatedViewportEnabled {
+                vc.contentView?.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            }
         }
         
-        func appSceneVC(_ vc: AppSceneViewController!, didUpdateFrom settings: UIMutableApplicationSceneSettings!, transitionContext context: Any!, lifecycleActionType actionType: UInt32) {
+        func appSceneVC(_ vc: AppSceneViewController, didUpdateFrom settings: UIMutableApplicationSceneSettings, transitionContext context: Any?, lifecycleActionType actionType: UInt32) {
+            guard let scene = vc.presenter?.scene else { return }
             settings.interruptionPolicy = 0
+            if vc.emulatedViewportEnabled && vc.hasSpoofedViewport {
+                let vp = vc.emulatedViewportSize
+                let portraitW = min(vp.width, vp.height)
+                let portraitH = max(vp.width, vp.height)
+                settings.setFrame(CGRect(x: 0, y: 0, width: portraitW, height: portraitH))
+                vc.applyViewportLayout(forAvailableSize: vc.view.bounds.size, interfaceOrientation: settings.interfaceOrientation())
+            }
             //settings.peripheryInsets = vc.view.window?.safeAreaInsets ?? .zero
-            vc.presenter.scene.updateSettings(settings, withTransitionContext: context, completion: nil)
+            scene.updateSettings(settings, withTransitionContext: context, completion: nil)
             // Not sure what actionType 2 is, but it's only set when this scene enters foreground, so we can pass URL scheme here
             if actionType == 2, let launchUrl = UserDefaults.standard.string(forKey: "launchAppUrlScheme") {
                 UserDefaults.standard.removeObject(forKey: "launchAppUrlScheme")
@@ -219,7 +230,7 @@ struct MultitaskAppWindow: View {
                 }
             }
             
-        } else if skipTerminatedScreen && isVirtualWindowMode, appInfo != nil {
+        } else if skipTerminatedScreen, appInfo != nil {
             Color.clear
                 .ignoresSafeArea(.all, edges: .all)
                 .onAppear {
@@ -229,7 +240,7 @@ struct MultitaskAppWindow: View {
                     }
                     if !hasScheduledAutoClose {
                         hasScheduledAutoClose = true
-                        DispatchQueue.main.async {
+                        Task { @MainActor in
                             requestSceneDestruction(isManual: false)
                         }
                     }
@@ -259,13 +270,13 @@ struct MultitaskAppWindow: View {
                     if DataManager.shared.model.mainWindowOpened {
                         requestSceneDestruction()
                     } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: UInt64(300) * 1_000_000)
                             if !DataManager.shared.model.mainWindowOpened {
                                 openWindow(id: "Main")
                             }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                requestSceneDestruction()
-                            }
+                            try? await Task.sleep(nanoseconds: UInt64(300) * 1_000_000)
+                            requestSceneDestruction()
                         }
                     }
                 }
@@ -284,17 +295,18 @@ struct MultitaskAppWindow: View {
     }
 }
 
+import os
+
 @objcMembers
-class MultitaskRelaunchManager: NSObject {
-    private static var pendingKeys: Set<String> = []
-    private static let pendingLock = NSLock()
+final class MultitaskRelaunchManager: NSObject {
+    private static let pendingKeysLock = OSAllocatedUnfairLock(initialState: Set<String>())
     
     static func scheduleRelaunchIfNeeded(bundleId: String, dataUUID: String, isManualTermination: Bool) {
         let defaults = LCUtils.appGroupUserDefault
         let multitaskMode = MultitaskMode(rawValue: defaults.integer(forKey: "LCMultitaskMode")) ?? .virtualWindow
         guard defaults.bool(forKey: "LCSkipTerminatedScreen"),
               defaults.bool(forKey: "LCRestartTerminatedApp"),
-              multitaskMode == .virtualWindow,
+              multitaskMode == .virtualWindow || multitaskMode == .nativeWindow,
               !isManualTermination else { return }
         
         let key = "\(bundleId)#\(dataUUID)"
@@ -308,24 +320,19 @@ class MultitaskRelaunchManager: NSObject {
     }
     
     private static func markPendingIfNeeded(key: String) -> Bool {
-        pendingLock.lock()
-        defer { pendingLock.unlock() }
-        if pendingKeys.contains(key) {
-            return false
-        }
-        pendingKeys.insert(key)
-        return true
+        pendingKeysLock.withLock { $0.insert(key).inserted }
     }
     
     private static func clearPending(key: String) {
-        pendingLock.lock()
-        pendingKeys.remove(key)
-        pendingLock.unlock()
+        pendingKeysLock.withLock {
+            _ = $0.remove(key)
+        }
     }
     
+    @MainActor
     private static func relaunchApp(bundleId: String, dataUUID: String) async {
-        guard let appModel = await MainActor.run(body: { lookupAppModel(bundleId: bundleId) }),
-              appModel.appInfo.lastLaunched.distance(to: .now) > 2
+        guard let appModel = lookupAppModel(bundleId: bundleId),
+              (appModel.appInfo.lastLaunched?.distance(to: .now) ?? .infinity) > 2
         else {
             return
         }

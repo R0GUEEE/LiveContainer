@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 import UserNotifications
 
-enum JITEnablerType : Int, CaseIterable, Identifiable {
+enum JITEnablerType : Int, CaseIterable, Identifiable, Sendable {
     var id: Int { rawValue }
     case SideJITServer = 0
     case StikJIT = 1
@@ -37,7 +37,7 @@ enum LCAppListInterfaceStyle : Int, CaseIterable, Identifiable {
     case list = 0
     case grid = 1
     case compact = 2
-    
+
     var displayName: String {
         switch self {
         case .list: "lc.settings.interface.list".loc
@@ -53,28 +53,29 @@ struct LCSettingsView: View {
     @State var successShow = false
     @State var successInfo = ""
 
-    @State private var certificateDataFound = false
-    
+    @State private var certificateDataFound: Bool
+
     @StateObject private var certificateImportAlert = YesNoHelper()
     @StateObject private var certificateImportFromBuiltInSideStoreAlert = YesNoHelper()
     @State private var devScreenActive = false
     @StateObject private var certificateRemoveAlert = YesNoHelper()
     @StateObject private var certificateImportFileAlert = AlertHelper<URL>()
     @StateObject private var certificateImportPasswordAlert = InputHelper()
-    
+
     @AppStorage("LCSwitchAppWithoutAsking") var silentSwitchApp = false
     @AppStorage("LCOpenWebPageWithoutAsking") var silentOpenWebPage = false
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
+    @AppStorage("LCEditBeforeInstall", store: LCUtils.appGroupUserDefault) var editBeforeInstall = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     @ObservedObject private var theme = LCTheme.shared
-    
+
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
     @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) var JITEnabler: JITEnablerType = .SideJITServer
-    
-    @State var store : Store = .Unknown
-    
+
+    @State var store : Store
+
     @AppStorage("LCLoadTweaksToSelf") var injectToLCItelf = false
     @AppStorage("LCIgnoreJITOnLaunch") var ignoreJITOnLaunch = false
     @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) var selected32BitEmulator : String = ""
@@ -83,20 +84,50 @@ struct LCSettingsView: View {
     @AppStorage("LCSharePrivateDataWithLiveProcess") var sharePrivateDataWithLiveProcess = false
     @AppStorage("BKNoWatchdogs") var disableLiveProcessWatchdog = false
     @AppStorage("LCDebugLogEnabled", store: LCUtils.appGroupUserDefault) var debugLogEnabled = true
-    
+
     @EnvironmentObject private var sharedModel : SharedModel
-    
+    @ObservedObject private var presetStore = LCProfilePresetStore.shared
+
     @State private var isViewAppeared = false
-    
+
     let storeName = LCUtils.getStoreName()
-    
+
+    private var defaultProfileBadgeText: String {
+        switch presetStore.globalDefaultMode {
+        case .off: return "Off"
+        case .randomCoherentPhone: return "Auto-Random"
+        case .preset: return presetStore.selectedDefaultPreset?.name ?? "Preset"
+        }
+    }
+
+    @ViewBuilder
+    private var defaultProfileSection: some View {
+        Section {
+            NavigationLink {
+                LCDefaultProfileSettingsView()
+            } label: {
+                HStack {
+                    Text("Default Container Profile")
+                    Spacer()
+                    Text(defaultProfileBadgeText)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } header: {
+            Text("Privacy & Device Presets")
+        } footer: {
+            Text("Automatically apply a hardware preset or coherent randomized identity whenever new app containers are created.")
+        }
+    }
+
     init() {
-        _certificateDataFound = State(initialValue: LCSharedUtils.certificatePassword() != nil)
+        _certificateDataFound = State(initialValue: LCUtils.certificateData() != nil && LCSharedUtils.certificatePassword() != nil)
         _store = State(initialValue: LCUtils.store())
     }
-    
+
     var body: some View {
-        NavigationView {
+        LCNavStack {
             Form {
                 if sharedModel.multiLCStatus != 2 {
                     Section{
@@ -143,7 +174,7 @@ struct LCSettingsView: View {
                             }
                         
                         }
-                        
+
                         NavigationLink {
                             LCJITLessDiagnoseView()
                         } label: {
@@ -166,10 +197,10 @@ struct LCSettingsView: View {
                             } else if sharedModel.multiLCStatus == 2 {
                                 Text("lc.settings.multiLCIsSecond".loc)
                             }
-                            
+
                         }
                         .disabled(sharedModel.multiLCStatus == 2)
-                        
+
                         if(sharedModel.multiLCStatus == 2) {
                             NavigationLink {
                                 LCJITLessDiagnoseView()
@@ -287,7 +318,7 @@ struct LCSettingsView: View {
                 } footer: {
                     Text("lc.settings.dynamicColors.desc".loc)
                 }
-                
+
                 Section {
                     Toggle(isOn: $silentSwitchApp) {
                         Text("lc.settings.silentSwitchApp".loc)
@@ -316,7 +347,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.dataManagement".loc)
                     }
                 }
-                
+
                 Section {
                     Toggle(isOn: $debugLogEnabled) {
                         Text("Debug Log")
@@ -343,6 +374,14 @@ struct LCSettingsView: View {
                             openTwitter()
                         }
                     }
+                Section {
+                    Toggle(isOn: $editBeforeInstall) {
+                        Text("lc.settings.editBeforeInstall".loc)
+                    }
+                } footer: {
+                    Text("lc.settings.editBeforeInstallDesc".loc)
+                }
+
                     HStack {
                         Image("GitHub")
                         Button("Huge_Black") {
@@ -368,7 +407,7 @@ struct LCSettingsView: View {
                 } header: {
                     Text("About Fork and the Fork's Owner")
                 }
-                
+
                 Section {
                     Text(LCUtils.getVersionInfo())
                         .foregroundStyle(.gray)
@@ -379,7 +418,7 @@ struct LCSettingsView: View {
                         }
                 }
                 .listRowBackground(Color.clear)
-                
+
                 if sharedModel.developerMode {
                     Section {
                         NavigationLink(isActive: $devScreenActive) {
@@ -405,7 +444,7 @@ struct LCSettingsView: View {
                     }
                 }
             }
-            .navigationBarTitle("lc.tabView.settings".loc)
+            .navigationTitle("lc.tabView.settings".loc)
             // While the developer screen is open it shows these alerts itself.
             .alert("lc.common.error".loc, isPresented: Binding(get: { errorShow && !devScreenActive }, set: { errorShow = $0 })){
             } message: {
@@ -472,7 +511,6 @@ struct LCSettingsView: View {
                 }
             )
         }
-        .navigationViewStyle(StackNavigationViewStyle())
         .onAppear() {
             if !isViewAppeared {
                 guard sharedModel.selectedTab == .settings, let link = sharedModel.deepLink else { return }
@@ -487,15 +525,15 @@ struct LCSettingsView: View {
             handleURL(url: link)
         }
     }
-    
+
     func openGitHub() {
         UIApplication.shared.open(URL(string: "https://github.com/LiveContainer/LiveContainer")!)
     }
-    
+
     func openGitHub2() {
         UIApplication.shared.open(URL(string: "https://github.com/hugeBlack")!)
     }
-    
+
     func openTwitter() {
         UIApplication.shared.open(URL(string: "https://twitter.com/khanhduytran0")!)
     }
@@ -569,7 +607,7 @@ struct LCSettingsView: View {
         } else {
             failed.append("cert.p12: no certificate imported")
         }
-        
+
         if let certPassword = LCSharedUtils.certificatePassword() {
             do { try certPassword.write(to: documentsURL.appendingPathComponent("pass.txt"), atomically: true, encoding: .utf8); done.append("pass.txt") }
             catch { failed.append("pass.txt: \(error.localizedDescription)") }
@@ -632,21 +670,19 @@ struct LCSettingsView: View {
             errorShow = true
             return
         }
-        
+
         guard let _ = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword) else {
             errorInfo = "lc.settings.invalidCertError".loc
             errorShow = true
             return
         }
 
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(certificatePassword, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.saveCertificateData(certificateData, password: certificatePassword)
         certificateDataFound = true
 
         UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
     }
-    
+
     func importCertificateFromSideStore() async {
         if UserDefaults.sideStoreExist() {
             if let ans = await certificateImportFromBuiltInSideStoreAlert.open(), ans {
@@ -658,10 +694,10 @@ struct LCSettingsView: View {
                     kSecAttrService as String: "com.kdt.livecontainer",
                     kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
                 ]
-                
+
                 var item: CFTypeRef?
                 let status = SecItemCopyMatching(query as CFDictionary, &item)
-                
+
                 guard status == errSecSuccess else {
                     if status == errSecItemNotFound {
                         errorInfo = "lc.settings.importCertFromBuiltinSideStore.certNotFounndErr".loc
@@ -672,13 +708,13 @@ struct LCSettingsView: View {
                     }
                     return
                 }
-                
+
                 guard let data = item as? Data else {
                     errorInfo = "Failed to decode certificate data"
                     errorShow = true
                     return
                 }
-                
+
                 let passwordQuery: [String: Any] = [
                     kSecClass as String: kSecClassGenericPassword,
                     kSecAttrAccount as String: "signingCertificatePassword",
@@ -696,20 +732,20 @@ struct LCSettingsView: View {
                    let pwd = String(data: passwordData, encoding: .utf8) {
                     password = pwd
                 }
-                
+
                 onSideStoreCertificateCallback(certificateData: data, password: password)
-                
+
                 return
             }
         }
-        
+
         let storeScheme : String
         if store == .AltStore {
             storeScheme = "altstore-classic"
         } else {
             storeScheme = "sidestore"
         }
-        
+
         guard let url = URL(string: "\(storeScheme.lowercased())://certificate?callback_template=livecontainer%3A%2F%2Fcertificate%3Fcert%3D%24%28BASE64_CERT%29%26password%3D%24%28PASSWORD%29") else {
             errorInfo = "Failed to initialize certificate import URL."
             errorShow = true
@@ -718,25 +754,21 @@ struct LCSettingsView: View {
         await UIApplication.shared.open(url)
     }
     func onSideStoreCertificateCallback(certificateData: Data, password: String) {
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.saveCertificateData(certificateData, password: password)
         certificateDataFound = true
     }
-    
+
     func removeCertificate() async {
         guard let doRemove = await certificateRemoveAlert.open(), doRemove else {
             return
         }
 
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.clearCertificateData()
         certificateDataFound = false
 
         UserDefaults.standard.set(nil, forKey: "LCAppGroupID")
     }
-    
+
     /// Called after the developer screen has asked for confirmation itself
     /// (the old confirmation alert lived on this form and never appeared over the pushed screen).
     func nukeSideStore() async {
@@ -779,9 +811,9 @@ struct LCSettingsView: View {
                       let password = queryItems["password"],
                       let certData = Data(base64Encoded: encodedCert)
                 else { return }
-                
+
                 onSideStoreCertificateCallback(certificateData: certData, password: password)
-                
+
             }
         }
     }

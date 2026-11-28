@@ -554,13 +554,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 // — see AppListSearchToolbarButton/AppListSecondaryToolbarButton
                 // above for why that's what actually fixed this slot
                 // intermittently vanishing on iPad.
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     AppListSearchToolbarButton(
                         show: !isMultiSelectMode && SharedModel.isPhone,
                         isSearchPresented: $isSearchPresented
                     )
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     AppListSecondaryToolbarButton(
                         isMultiSelectMode: isMultiSelectMode,
                         isDeleting: isDeleting,
@@ -575,7 +575,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     )
                 }
                 // Trailing: swaps between normal and multiselect content
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if isMultiSelectMode {
                         // Delete-data toggle: only meaningful once delete intent is
                         // armed (trash pressed once), so it's disabled until then.
@@ -940,12 +940,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             .navigationTitle("lc.appBanner.waitForJitTitle".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button("lc.common.cancel".loc, role: .cancel) {
                         jitAlert.close(result: false)
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         jitAlert.close(result: true)
                     } label: {

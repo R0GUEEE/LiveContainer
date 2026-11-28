@@ -81,8 +81,11 @@ void NSFMGuestHooksInit(void) {
     if(!webKitHeader) {
         dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_GLOBAL);
         webKitHeader = LCGetLoadedImageHeader(0, "/System/Library/Frameworks/WebKit.framework/WebKit");
-        saveCachedSymbol(@"webKitHeader", dscPtr, webKitHeader-dscPtr);
+        if (webKitHeader && dscPtr) {
+            saveCachedSymbol(@"webKitHeader", dscPtr, (uintptr_t)webKitHeader - (uintptr_t)dscPtr);
+        }
     }
+    updateWebKitTextBounds();
     
     swizzle(NSFileManager.class, @selector(createDirectoryAtPath:withIntermediateDirectories:attributes:error:), @selector(hook_createDirectoryAtPath:withIntermediateDirectories:attributes:error:));
     

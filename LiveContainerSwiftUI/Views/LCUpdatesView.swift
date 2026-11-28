@@ -466,16 +466,16 @@ private struct UpdatesToolbarModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }
                 // Separate ToolbarItems (rather than one ToolbarItemGroup) so
                 // these two don't get visually merged into a single shared
                 // capsule/border by the system toolbar styling.
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesEnterSelectButton(show: showSelectRow, isMultiSelectMode: $isMultiSelectMode)
                 }
                 // iOS 26's Liquid Glass toolbar visually groups adjacent
@@ -483,23 +483,23 @@ private struct UpdatesToolbarModifier: ViewModifier {
                 // them being separate ToolbarItems — a plain spacer between
                 // them is what actually breaks that grouping. Only available
                 // here, hence this whole branch being iOS-26-gated.
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarSpacer(.fixed, placement: .navigationBarTrailing)
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesUpdateAllButton(show: showSelectRow, isUpdatingAll: isUpdatingAll, isDisabled: isUpdateAllDisabled, action: onUpdateAll)
                 }
             }
         } else {
             content.toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesEnterSelectButton(show: showSelectRow, isMultiSelectMode: $isMultiSelectMode)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesUpdateAllButton(show: showSelectRow, isUpdatingAll: isUpdatingAll, isDisabled: isUpdateAllDisabled, action: onUpdateAll)
                 }
             }

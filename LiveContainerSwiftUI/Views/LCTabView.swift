@@ -106,7 +106,7 @@ struct LCTabView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .navigationBarLeading) {
                         if #available(iOS 16.0, *) {
                             if let log = UserDefaults.lcShared().url(forKey: "LC32BitTranslationLayerLogFile") {
                                 ShareLink(item: log)
@@ -119,7 +119,7 @@ struct LCTabView: View {
                             }
                         }
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .navigationBarTrailing) {
                         Button("lc.common.ok".loc, action: {
                             crashReportShow = false
                         })
