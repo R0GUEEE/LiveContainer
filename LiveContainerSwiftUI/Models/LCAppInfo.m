@@ -336,7 +336,8 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     if (!icon) {
         icon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:style hasBorder:NO];
     }
-    if (![NSUserDefaults.standardUserDefaults boolForKey:@"LCFrameShortcutIcons"]) {
+    NSUserDefaults *hostDefaults = NSUserDefaults.lcUserDefaults ?: NSUserDefaults.standardUserDefaults;
+    if (![hostDefaults boolForKey:@"LCFrameShortcutIcons"]) {
         return icon;
     }
 
@@ -553,13 +554,14 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     }
 
 - (void)patchExecAndSignIfNeedWithCompletionHandler:(void(^)(bool success, NSString* errorInfo))completetionHandler progressHandler:(void(^)(NSProgress* progress))progressHandler forceSign:(BOOL)forceSign {
-    [NSUserDefaults.standardUserDefaults setObject:@(YES) forKey:@"SigningInProgress"];
+    NSUserDefaults *hostDefaults = NSUserDefaults.lcUserDefaults ?: NSUserDefaults.standardUserDefaults;
+    [hostDefaults setObject:@(YES) forKey:@"SigningInProgress"];
     NSString *appPath = self.bundlePath;
 
     NSMutableDictionary *info = _info;
     NSMutableDictionary *infoPlist = _infoPlist;
     if (!info) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        [hostDefaults removeObjectForKey:@"SigningInProgress"];
         completetionHandler(NO, @"Info.plist not found");
         return;
     }
@@ -601,7 +603,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
             error = @"The app you tried to install is encrypted. Please provide decrypted app.";
         }
         if (error) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            [hostDefaults removeObjectForKey:@"SigningInProgress"];
             completetionHandler(NO, error);
             return;
         }
@@ -615,7 +617,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
         }
         error = [self patchGuestExtensions];
         if (error) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            [hostDefaults removeObjectForKey:@"SigningInProgress"];
             completetionHandler(NO, error);
             return;
         }
@@ -626,7 +628,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     }
 
     if (!LCSharedUtils.certificatePassword || self.is32bit || self.dontSign) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        [hostDefaults removeObjectForKey:@"SigningInProgress"];
         completetionHandler(YES, nil);
         return;
     }
@@ -637,14 +639,14 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
         bool signatureValid = checkCodeSignature(executablePath.UTF8String);
         
         if(signatureValid) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            [hostDefaults removeObjectForKey:@"SigningInProgress"];
             completetionHandler(YES, nil);
             return;
         }
     }
     
     if (!LCUtils.certificateData) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        [hostDefaults removeObjectForKey:@"SigningInProgress"];
         completetionHandler(NO, @"lc.signer.noCertificateFoundErr");
         return;
     }
@@ -653,7 +655,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
         NSURL *appPathURL = [NSURL fileURLWithPath:appPath];
             void (^signCompletionHandler)(BOOL success, NSError *error)  = ^(BOOL success, NSError *_Nullable error) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+                    [hostDefaults removeObjectForKey:@"SigningInProgress"];
                     if(!success) {
                         completetionHandler(NO, error.localizedDescription);
                     } else {
@@ -866,7 +868,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
 }
 
 - (void)setDontInjectTweakLoader:(bool)dontInjectTweakLoader {
-    if([_info[@"dontInjectTweakLoader"] boolValue] == dontInjectTweakLoader) {
+    if(_info[@"dontInjectTweakLoader"] != nil && self.dontInjectTweakLoader == dontInjectTweakLoader) {
         return;
     }
     
@@ -901,7 +903,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     NSString *infoPath = [NSString stringWithFormat:@"%@/Info.plist", self.bundlePath];
     if(doUseLCBundleId) {
         _info[@"LCOrignalBundleIdentifier"] = _infoPlist[@"CFBundleIdentifier"];
-        _infoPlist[@"CFBundleIdentifier"] = NSBundle.mainBundle.bundleIdentifier;
+        _infoPlist[@"CFBundleIdentifier"] = (NSUserDefaults.lcMainBundle ?: NSBundle.mainBundle).bundleIdentifier;
     } else if (_info[@"LCOrignalBundleIdentifier"]) {
         _infoPlist[@"CFBundleIdentifier"] = _info[@"LCOrignalBundleIdentifier"];
         [_info removeObjectForKey:@"LCOrignalBundleIdentifier"];
@@ -942,6 +944,15 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
 
 - (void)setFixBackgroundTaskIdentifiers:(bool)fixBackgroundTaskIdentifiers {
     _info[@"fixBackgroundTaskIdentifiers"] = @(fixBackgroundTaskIdentifiers);
+    [self save];
+}
+
+- (bool)enableBackgroundKeepAlive {
+    return [_info[@"enableBackgroundKeepAlive"] boolValue];
+}
+
+- (void)setEnableBackgroundKeepAlive:(bool)enableBackgroundKeepAlive {
+    _info[@"enableBackgroundKeepAlive"] = @(enableBackgroundKeepAlive);
     [self save];
 }
 

@@ -202,8 +202,15 @@ final class AltStoreSourcesViewModel: ObservableObject {
         // making the button appear to silently "not work".
         guard !isRefreshingAll else { return }
         isRefreshingAll = true
-        for url in sources.map({ $0.url }) {
-            await refreshSource(url: url)
+        // Refresh every repo at the same time: one slow or dead repo no longer holds up the rest
+        // (this used to run strictly one after another).
+        let urls = sources.map { $0.url }
+        await withTaskGroup(of: Void.self) { group in
+            for url in urls {
+                group.addTask { [weak self] in
+                    await self?.refreshSource(url: url)
+                }
+            }
         }
         isRefreshingAll = false
     }
@@ -240,11 +247,27 @@ final class AltStoreSourcesViewModel: ObservableObject {
         let stored = defaults.array(forKey: defaultsKey) as? [String] ?? []
         let urls = stored.compactMap { URL(string: $0) }
         self.sources = urls.map { SourceItem(url: $0, isLoading: false) }
-        for index in sources.indices {
-            let url = sources[index].url
-            if let data = cachedData(for: url),
-               let cachedSource = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
-                sources[index].source = cachedSource
+        // Show the list immediately and decode the cached repos in the background instead of
+        // blocking the main thread on every (often multi-MB) JSON file.
+        let cacheFiles: [(URL, URL?)] = urls.map { ($0, cacheFileURL(for: $0)) }
+        Task { [weak self] in
+            await withTaskGroup(of: (URL, AltStoreSource?).self) { group in
+                for (url, fileURL) in cacheFiles {
+                    group.addTask {
+                        guard let fileURL,
+                              let data = try? Data(contentsOf: fileURL),
+                              let source = try? AltStoreSourceLoader.decode(from: data, baseURL: url) else {
+                            return (url, nil)
+                        }
+                        return (url, source)
+                    }
+                }
+                for await (url, source) in group {
+                    guard let source, let self,
+                          let index = self.sources.firstIndex(where: { $0.url == url }),
+                          self.sources[index].source == nil else { continue }
+                    self.sources[index].source = source
+                }
             }
         }
     }
@@ -324,8 +347,17 @@ private extension AltStoreSourcesViewModel {
 }
 
 enum AltStoreSourceLoader {
+    /// Short timeouts so an unreachable repo fails fast instead of spinning for a minute.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 40
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+    
     static func load(from url: URL) async throws -> (AltStoreSource, Data) {
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await session.data(from: url)
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
             throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])

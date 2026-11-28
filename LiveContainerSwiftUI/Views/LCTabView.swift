@@ -167,6 +167,13 @@ struct LCTabView: View {
     }
     
     func dispatchURL(url: URL) {
+        if LCSharedUtils.handleReturnToLibraryURL(url) {
+            sharedModel.selectedTab = .apps
+            if #available(iOS 16.0, *) {
+                MultitaskDockManager.shared.minimizeAllWindows()
+            }
+            return
+        }
         repeat {
             if url.isFileURL {
                 sharedModel.selectedTab = .apps

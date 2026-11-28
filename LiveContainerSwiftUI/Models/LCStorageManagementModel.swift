@@ -266,42 +266,8 @@ final class LCStorageManagementModel: ObservableObject {
 
 
     nonisolated private static func calculateSize(at url: URL) async throws -> Int64 {
-        let fileManager = FileManager.default
-        let resourceKeys: Set<URLResourceKey> = [
-            .isRegularFileKey,
-            .totalFileAllocatedSizeKey,
-            .fileAllocatedSizeKey,
-            .fileSizeKey
-        ]
-        guard let enumerator = fileManager.enumerator(
-            at: url,
-            includingPropertiesForKeys: Array(resourceKeys),
-            options: [],
-            errorHandler: nil
-        ) else {
-            return 0
-        }
-
-        var totalSize: Int64 = 0
-        // Collect all URLs upfront to avoid Swift 6 error:
-        // "instance method 'makeIterator' is unavailable from asynchronous contexts"
-        // NSDirectoryEnumerator's iterator is not safe to use directly in async code.
-        let allURLs = enumerator.compactMap { $0 as? URL }
-        for fileURL in allURLs {
-            try Task.checkCancellation()
-
-            let resourceValues = try fileURL.resourceValues(forKeys: resourceKeys)
-            guard resourceValues.isRegularFile == true else {
-                continue
-            }
-
-            let fileSize = resourceValues.totalFileAllocatedSize
-                ?? resourceValues.fileAllocatedSize
-                ?? resourceValues.fileSize
-                ?? 0
-            totalSize += Int64(fileSize)
-        }
-
-        return totalSize
+        // Share one implementation with the per-app statistics so both screens
+        // use the same allocation rules and never follow symbolic links.
+        try await LCDiskSizeCalculator.directorySize(at: url)
     }
 }

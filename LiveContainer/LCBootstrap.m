@@ -910,6 +910,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(!isSideStore) {
         SecItemGuestHooksInit();
         NSFMGuestHooksInit();
+        initBackgroundKeepAlive();
     }
     // background-suspend lock fix should always run: it only protects against
     // RunningBoard killing the guest for held file locks, independent of the

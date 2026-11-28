@@ -35,6 +35,7 @@ BOOL hook_return_false(void) {
 
 NSURL* appContainerURL = 0;
 NSString* appContainerPath = 0;
+static NSString* lcSharedAppGroupID = nil;
 static bool isAppleIdentifier(NSString* identifier);
 
 static id (*orig_CKContainer_setupWithContainerID_options)(id, SEL, id, id) = nil;
@@ -234,6 +235,7 @@ static void LCRegramCompatImageAdded(const struct mach_header *mh, intptr_t vmad
 void NUDGuestHooksInit(void) {
     appContainerPath = [NSString stringWithUTF8String:getenv("HOME")];
     appContainerURL = [NSURL URLWithString:appContainerPath];
+    lcSharedAppGroupID = [LCSharedUtils appGroupID];
     LCInstallRegramCompatHooks();
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -252,16 +254,16 @@ void NUDGuestHooksInit(void) {
 
     swizzle2(CFPrefsPlistSourceClass, @selector(initWithDomain:user:byHost:containerPath:containingPreferences:), CFPrefsPlistSource2.class, @selector(hook_initWithDomain:user:byHost:containerPath:containingPreferences:));
 
-    // 处理iCloud
+    // Handle iCloud
     swizzleClassMethod(CKContainer.class, @selector(defaultContainer), @selector(hook_defaultContainer));
     swizzleClassMethod(CKContainer.class, @selector(containerWithIdentifier:),@selector(hook_containerWithIdentifier:));
-    // 处理Siri
+    // Handle Siri
     swizzleClassMethod(INPreferences.class, @selector(requestSiriAuthorization:),@selector(hook_requestSiriAuthorization:));
     swizzleClassMethod(INPreferences.class, @selector(siriAuthorizationStatus),@selector(hook_siriAuthorizationStatus));
     swizzleClassMethod(INVocabulary.class, @selector(sharedVocabulary),@selector(hook_sharedVocabulary));
     swizzleClassMethod(INPlayMediaIntent.class, @selector(initWithMediaItems:mediaItems:mediaContainer:playShuffled:playbackRepeatMode:resumePlayback:playbackQueueLocation:playbackSpeed:mediaSearch:),@selector(hook_initWithMediaItems:mediaItems:mediaContainer:playShuffled:playbackRepeatMode:resumePlayback:playbackQueueLocation:playbackSpeed:mediaSearch:));
 
-    // 处理通知权限
+    // Handle notification permission
     swizzle(UNNotificationSettings.class, @selector(authorizationStatus), @selector(hook_authorizationStatus));
     swizzle(UNNotificationSettings.class, @selector(soundSetting), @selector(hook_soundSetting));
     swizzle(UNNotificationSettings.class, @selector(badgeSetting), @selector(hook_badgeSetting));
@@ -346,7 +348,8 @@ static bool isAppleIdentifier(NSString* identifier) {
 
 @implementation CFPrefsPlistSource2
 -(id)hook_initWithDomain:(CFStringRef)domain user:(CFStringRef)user byHost:(bool)host containerPath:(CFStringRef)containerPath containingPreferences:(id)arg5 {
-    if(isAppleIdentifier((__bridge NSString*)domain)) {
+    NSString *domainStr = (__bridge NSString *)domain;
+    if(isAppleIdentifier(domainStr) || (lcSharedAppGroupID && [domainStr isEqualToString:lcSharedAppGroupID])) {
         return [self hook_initWithDomain:domain user:user byHost:host containerPath:containerPath containingPreferences:arg5];
     }
     if(user == kCFPreferencesAnyUser) {
@@ -373,7 +376,7 @@ static bool isAppleIdentifier(NSString* identifier) {
 - (void)hook_accountStatusWithCompletionHandler:(void (^)(CKAccountStatus, NSError *))completionHandler {
     NSLog(@"Swizzled accountStatusWithCompletionHandler, denying iCloud access");
     if (completionHandler) {
-        // 返回无账户状态，模拟 iCloud 不可用
+        // Report "no account" to simulate iCloud being unavailable
         completionHandler(CKAccountStatusNoAccount, [NSError errorWithDomain:@"CloudKit" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"iCloud access denied"}]);
     }
 }
@@ -385,9 +388,9 @@ static bool isAppleIdentifier(NSString* identifier) {
     NSLog(@"Swizzled swizzled_containerWithIdentifier, denying iCloud access");
     return nil;
 }
-// 阻止用户获取令牌
+// Block fetching the user token
 - (void)hook_fetchUserRecordIDWithCompletionHandler:(void (^)(CKRecordID *recordID, NSError *error))completionHandler {
-    // 返回虚假信息
+    // Return fake information
     if (completionHandler) {
         NSError *error = [NSError errorWithDomain:CKErrorDomain
                                              code:CKErrorNotAuthenticated
@@ -395,9 +398,9 @@ static bool isAppleIdentifier(NSString* identifier) {
         completionHandler(nil, error);
     }
 }
-// 阻止权限检查
+// Block permission checks
 - (void)hook_requestApplicationPermission:(CKApplicationPermissions)permission completionHandler:(void (^)(CKApplicationPermissionStatus status, NSError *error))completion {
-    // 总是返回无权限状态
+    // Always report "no permission"
     if (completion) {
         NSError *error = [NSError errorWithDomain:CKErrorDomain
                                              code:CKErrorPermissionFailure
@@ -408,9 +411,9 @@ static bool isAppleIdentifier(NSString* identifier) {
 @end
 
 @implementation NSFileManager (hook)
-// 阻止文件令牌获取访问
+// Block file token access
 - (id)alwaysDenyUbiquityIdentityToken {
-    return nil; // 返回nil阻止文件同步
+    return nil; // Return nil to block file sync
 }
 @end
 
@@ -460,11 +463,11 @@ static bool isAppleIdentifier(NSString* identifier) {
 @implementation UNNotificationSettings (hook)
 
 - (UNAuthorizationStatus)hook_authorizationStatus {
-    // 强制返回 Authorized (2)
+    // Force-return Authorized (2)
     return UNAuthorizationStatusAuthorized;
 }
 
-// 2. 伪造具体功能的开关状态 (防止应用检查细分权限)
+// 2. Fake the on/off state of individual features (so apps checking granular permissions are satisfied)
 - (UNNotificationSetting)hook_soundSetting {
     return UNNotificationSettingEnabled;
 }

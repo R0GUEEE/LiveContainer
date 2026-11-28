@@ -232,6 +232,22 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
     return self.hostingController != nil;
 }
 
+- (UIApplicationSceneClientSettings *)sceneClientSettings {
+    FBScene *scene = self.presenter.scene;
+    if(!self.isAppRunning || ![scene respondsToSelector:@selector(clientSettings)]) return nil;
+    return scene.clientSettings;
+}
+
+- (BOOL)clientPrefersStatusBarHidden {
+    UIApplicationSceneClientSettings *clientSettings = self.sceneClientSettings;
+    return [clientSettings respondsToSelector:@selector(statusBarHidden)] && clientSettings.statusBarHidden;
+}
+
+- (BOOL)clientPrefersHomeIndicatorAutoHidden {
+    UIApplicationSceneClientSettings *clientSettings = self.sceneClientSettings;
+    return [clientSettings respondsToSelector:@selector(homeIndicatorAutoHidden)] && clientSettings.homeIndicatorAutoHidden;
+}
+
 - (void)setUpAppPresenter {
     RBSProcessPredicate* predicate = [PrivClass(RBSProcessPredicate) predicateMatchingIdentifier:@(self.pid)];
     
@@ -724,31 +740,36 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
 
     RBSTarget *target = [RBSTargetClass targetWithPid:pid];
 
-    // Request foreground visibility — this grants rendering/display link access
-    NSMutableArray *attributes = [NSMutableArray array];
-
-    // Try various domain attributes that grant rendering access
+    // Request foreground visibility — this grants rendering/display link access.
+    // Newer iOS versions reject domain/name pairs they have no plist for ("Could not find plist
+    // for domain attribute"), and one rejected attribute used to fail the whole assertion, so
+    // the process never got foreground/GPU priority. Try the attributes together first, then
+    // each on its own, and keep whichever the system accepts.
     id fgAttr = [RBSDomainAttributeClass attributeWithDomain:@"com.apple.frontboard.visibility"
                                                         name:@"Foreground"];
-    if (fgAttr) [attributes addObject:fgAttr];
-
     id gpuAttr = [RBSDomainAttributeClass attributeWithDomain:@"com.apple.common"
                                                          name:@"UserInteractiveNonFocal"];
-    if (gpuAttr) [attributes addObject:gpuAttr];
 
-    if (attributes.count == 0) return;
+    NSMutableArray<NSArray *> *attempts = [NSMutableArray array];
+    if (fgAttr && gpuAttr) [attempts addObject:@[fgAttr, gpuAttr]];
+    if (fgAttr) [attempts addObject:@[fgAttr]];
+    if (gpuAttr) [attempts addObject:@[gpuAttr]];
+    if (attempts.count == 0) return;
 
-    RBSAssertion *assertion = [[RBSAssertionClass alloc] initWithExplanation:explanation
-                                                                     target:target
-                                                                 attributes:attributes];
-    NSError *error = nil;
-    BOOL acquired = [assertion acquireWithError:&error];
-    if (acquired) {
-        [self.childProcessAssertions addObject:assertion];
-        NSLog(@"[LiveContainer] Foreground assertion acquired for pid %d", pid);
-    } else {
-        NSLog(@"[LiveContainer] Failed to acquire assertion for pid %d: %@", pid, error);
+    NSError *lastError = nil;
+    for (NSArray *attributes in attempts) {
+        RBSAssertion *assertion = [[RBSAssertionClass alloc] initWithExplanation:explanation
+                                                                         target:target
+                                                                     attributes:attributes];
+        NSError *error = nil;
+        if ([assertion acquireWithError:&error]) {
+            [self.childProcessAssertions addObject:assertion];
+            NSLog(@"[LiveContainer] Foreground assertion acquired for pid %d (%lu attribute(s))", pid, (unsigned long)attributes.count);
+            return;
+        }
+        lastError = error;
     }
+    NSLog(@"[LiveContainer] Failed to acquire assertion for pid %d: %@", pid, lastError);
 }
 
 - (NSArray<NSNumber *> *)findChildProcessesOfPid:(pid_t)parentPid {

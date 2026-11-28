@@ -101,12 +101,21 @@ public struct DocModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         content.onChange(of: isPresented) { isPresented in
-            if isPresented, docController == nil {
+            if isPresented {
+                // A stale controller (dismissed by swipe) must not block the next presentation.
+                self.docController = nil
                 let controller = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
                 controller.allowsMultipleSelection = multiple
                 controller.delegate = delegate
                 self.docController = controller
-                sceneDelegate.window?.rootViewController?.present(controller, animated: true)
+                // Present from the top-most controller. The root controller silently refuses to
+                // present while a sheet / settings page is already on screen, so the picker never
+                // appeared from those screens.
+                var presenter = sceneDelegate.window?.rootViewController
+                while let next = presenter?.presentedViewController, !next.isBeingDismissed {
+                    presenter = next
+                }
+                presenter?.present(controller, animated: true)
             } else if !isPresented, let docController = docController {
                 docController.dismiss(animated: true)
                 self.docController = nil

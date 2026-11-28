@@ -18,6 +18,7 @@
 #include "../MultitaskSupport/PiPManager.h"
 #include "../MultitaskSupport/VirtualWindowsHostView.h"
 #include "../LiveContainer/FoundationPrivate.h"
+#include "../LiveContainer/Tweaks/LCBackgroundKeepAlive.h"
 #include "../LiveContainer/Tweaks/CoreLocation+GuestHooks.h"
 #include "../LiveContainer/Tweaks/AVFoundation+GuestHooks.h"
 

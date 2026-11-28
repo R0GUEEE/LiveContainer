@@ -17,6 +17,8 @@ struct LCDeveloperSettingsView: View {
     @AppStorage("LCSharePrivateDataWithLiveProcess") private var sharePrivateDataWithLiveProcess = false
     @AppStorage("BKNoWatchdogs") private var disableLiveProcessWatchdog = false
 
+    @State private var confirmNuke = false
+
     @Binding var errorShow: Bool
     @Binding var errorInfo: String
     @Binding var successShow: Bool
@@ -40,7 +42,7 @@ struct LCDeveloperSettingsView: View {
                 Toggle("lc.settings.dev.sharePrivateData".loc, isOn: $sharePrivateDataWithLiveProcess)
                 Toggle("lc.settings.dev.disableWatchdog".loc, isOn: $disableLiveProcessWatchdog)
             } footer: {
-                Text("lc.settings.injectLCItselfDesc".loc)
+                Text("lc.settings.injectLCItselfDesc".loc + "\n\nThese options are read when an app starts, so they take effect the next time you launch an app (or restart LiveContainer).")
             }
 
             Section {
@@ -50,7 +52,7 @@ struct LCDeveloperSettingsView: View {
                 Button("lc.settings.dev.resetSymbolOffsets".loc, action: onResetSymbolOffsets)
                 Button("lc.settings.dev.showFLEX".loc, action: onShowFLEX)
                     .disabled(NSClassFromString("FLEXManager") == nil)
-                Button("lc.settings.dev.nukeSideStore".loc, role: .destructive, action: onNukeSideStore)
+                Button("lc.settings.dev.nukeSideStore".loc, role: .destructive) { confirmNuke = true }
             }
 
             Section {
@@ -58,6 +60,12 @@ struct LCDeveloperSettingsView: View {
             }
         }
         .navigationBarTitle("lc.settings.dev.title".loc)
+        .alert("lc.settings.dev.nukeSideStore".loc, isPresented: $confirmNuke) {
+            Button("lc.common.cancel".loc, role: .cancel) {}
+            Button("lc.common.delete".loc, role: .destructive) { onNukeSideStore() }
+        } message: {
+            Text("This deletes the built-in SideStore database and apps.")
+        }
         .alert("lc.common.error".loc, isPresented: $errorShow) {
         } message: {
             Text(errorInfo)

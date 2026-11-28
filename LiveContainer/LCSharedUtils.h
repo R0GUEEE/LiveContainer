@@ -8,6 +8,7 @@
 + (NSString *)certificatePassword;
 + (BOOL)launchToGuestAppWithClassicMode:(NSUInteger)classicMode;
 + (BOOL)launchToGuestAppWithURL:(NSURL *)url;
++ (BOOL)handleReturnToLibraryURL:(NSURL *)url;
 + (void)setWebPageUrlForNextLaunch:(NSString*)urlString;
 + (BOOL)isLCSchemeInUse:(NSString*)lc;
 + (NSString*)getContainerUsingLCSchemeWithFolderName:(NSString*)folderName;

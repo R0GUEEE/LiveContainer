@@ -535,73 +535,85 @@ struct LCSettingsView: View {
     }
 
     
-    func export() {
-        let fileManager = FileManager.default
-        let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
-        
-        // 1. Copy embedded.mobileprovision from the main bundle to Documents
-        if let embeddedURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
-            let destinationURL = documentsURL.appendingPathComponent("embedded.mobileprovision")
-            do {
-                try fileManager.copyItem(at: embeddedURL, to: destinationURL)
-                print("Successfully copied embedded.mobileprovision to Documents.")
-            } catch {
-                print("Error copying embedded.mobileprovision: \(error)")
-            }
-        } else {
-            print("embedded.mobileprovision not found in the main bundle.")
-        }
-        
-        // 2. Read "certData" from UserDefaults and save to cert.p12 in Documents
-        if let certData = LCUtils.certificateData() {
-            let certFileURL = documentsURL.appendingPathComponent("cert.p12")
-            do {
-                try certData.write(to: certFileURL)
-                print("Successfully wrote certData to cert.p12 in Documents.")
-            } catch {
-                print("Error writing certData to cert.p12: \(error)")
-            }
-        } else {
-            print("certData not found in UserDefaults.")
-        }
-        
-        // 3. Read "certPassword" from UserDefaults and save to pass.txt in Documents
-        if let certPassword = LCSharedUtils.certificatePassword() {
-            let passwordFileURL = documentsURL.appendingPathComponent("pass.txt")
-            do {
-                try certPassword.write(to: passwordFileURL, atomically: true, encoding: .utf8)
-                print("Successfully wrote certPassword to pass.txt in Documents.")
-            } catch {
-                print("Error writing certPassword to pass.txt: \(error)")
-            }
-        } else {
-            print("certPassword not found in UserDefaults.")
-        }
+    /// Where the exports end up: the LiveContainer folder in the Files app.
+    private func devSuccess(_ text: String) { successInfo = text; successShow = true }
+    private func devError(_ text: String) { errorInfo = text; errorShow = true }
+    
+    private func devCopy(_ source: URL, as name: String, into dir: URL) throws {
+        let fm = FileManager.default
+        let dest = dir.appendingPathComponent(name)
+        // copyItem throws if the destination exists, which made every second press do nothing.
+        if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+        try fm.copyItem(at: source, to: dest)
     }
     
+    func export() {
+        let fm = FileManager.default
+        guard let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            devError("Documents folder not found.")
+            return
+        }
+        var done: [String] = []
+        var failed: [String] = []
+        
+        if let embeddedURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
+            do { try devCopy(embeddedURL, as: "embedded.mobileprovision", into: documentsURL); done.append("embedded.mobileprovision") }
+            catch { failed.append("embedded.mobileprovision: \(error.localizedDescription)") }
+        } else {
+            failed.append("embedded.mobileprovision: not found in the app bundle")
+        }
+        
+        if let certData = LCUtils.certificateData() {
+            do { try certData.write(to: documentsURL.appendingPathComponent("cert.p12")); done.append("cert.p12") }
+            catch { failed.append("cert.p12: \(error.localizedDescription)") }
+        } else {
+            failed.append("cert.p12: no certificate imported")
+        }
+        
+        if let certPassword = LCSharedUtils.certificatePassword() {
+            do { try certPassword.write(to: documentsURL.appendingPathComponent("pass.txt"), atomically: true, encoding: .utf8); done.append("pass.txt") }
+            catch { failed.append("pass.txt: \(error.localizedDescription)") }
+        } else {
+            failed.append("pass.txt: no certificate password stored")
+        }
+        
+        if done.isEmpty {
+            devError(failed.joined(separator: "\n"))
+        } else {
+            var text = "Exported to the LiveContainer folder in Files:\n• " + done.joined(separator: "\n• ")
+            if !failed.isEmpty { text += "\n\nSkipped:\n• " + failed.joined(separator: "\n• ") }
+            devSuccess(text)
+        }
+    }
+
     func exportMainBundle() {
         let url = Bundle.main.bundleURL
-        let fileManager = FileManager.default
-        let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
+        guard let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            devError("Documents folder not found.")
+            return
+        }
         do {
-            let destinationURL = documentsURL.appendingPathComponent(url.lastPathComponent)
-            try fileManager.copyItem(at: url, to: destinationURL)
-            print("Successfully copied main bundle to Documents.")
+            try devCopy(url, as: url.lastPathComponent, into: documentsURL)
+            devSuccess("Exported \(url.lastPathComponent) to the LiveContainer folder in Files.")
         } catch {
-            print("Error copying main bundle \(error)")
+            devError(error.localizedDescription)
         }
     }
-    
+
     func resetSymbolOffsets() {
         LCUtils.appGroupUserDefault.removeObject(forKey: "symbolOffsetCache")
+        devSuccess("Symbol offset cache cleared. It is rebuilt the next time an app launches.")
     }
-    
+
     func presentFLEXOverlay() {
-        let manager = (NSClassFromString("FLEXManager") as? NSObject.Type)?.perform(NSSelectorFromString("sharedManager"))
-            .takeUnretainedValue() as? NSObject
-        manager?.perform(NSSelectorFromString("showExplorer"))
+        guard let flexClass = NSClassFromString("FLEXManager") as? NSObject.Type,
+              let manager = flexClass.perform(NSSelectorFromString("sharedManager"))?.takeUnretainedValue() as? NSObject else {
+            devError("FLEX is not included in this build.")
+            return
+        }
+        manager.perform(NSSelectorFromString("showExplorer"))
     }
-    
+
     func importCertificate() async {
         guard let doImport = await certificateImportAlert.open(), doImport else {
             return
@@ -725,33 +737,40 @@ struct LCSettingsView: View {
         UserDefaults.standard.set(nil, forKey: "LCAppGroupID")
     }
     
+    /// Called after the developer screen has asked for confirmation itself
+    /// (the old confirmation alert lived on this form and never appeared over the pushed screen).
     func nukeSideStore() async {
-        guard let doRemove = await certificateRemoveAlert.open(), doRemove else {
-            return
-        }
         do {
             let fm = FileManager.default
             let sidestoreAppGroupURL = LCPath.lcGroupDocPath.deletingLastPathComponent()
-            try fm.removeItem(at: sidestoreAppGroupURL.appendingPathComponent("Database"))
-            try fm.removeItem(at: sidestoreAppGroupURL.appendingPathComponent("Apps"))
+            var removed: [String] = []
+            for name in ["Database", "Apps"] {
+                let target = sidestoreAppGroupURL.appendingPathComponent(name)
+                if fm.fileExists(atPath: target.path) {
+                    try fm.removeItem(at: target)
+                    removed.append(name)
+                }
+            }
+            devSuccess(removed.isEmpty ? "Nothing to remove: no SideStore data found." : "Removed SideStore data: " + removed.joined(separator: ", "))
         } catch {
-            print("wtf \(error)")
+            devError(error.localizedDescription)
         }
     }
-    
+
     func exportDyld() {
         let url = URL(fileURLWithPath: "/usr/lib/dyld")
-        let fileManager = FileManager.default
-        let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
+        guard let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            devError("Documents folder not found.")
+            return
+        }
         do {
-            let destinationURL = documentsURL.appendingPathComponent(url.lastPathComponent)
-            try fileManager.copyItem(at: url, to: destinationURL)
-            print("Successfully copied dyld to Documents.")
+            try devCopy(url, as: url.lastPathComponent, into: documentsURL)
+            devSuccess("Exported dyld to the LiveContainer folder in Files.")
         } catch {
-            print("Error copying dyld \(error)")
+            devError(error.localizedDescription)
         }
     }
-    
+
     func handleURL(url: URL) {
         if url.host == "certificate" {
             if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
