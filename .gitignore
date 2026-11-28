@@ -19,3 +19,4 @@ lc-resources/
 # Local SDKs and docs
 sdks/
 doc/
+Dependencies/OpenSSL.xcframework

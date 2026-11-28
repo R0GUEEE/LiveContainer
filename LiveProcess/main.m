@@ -12,7 +12,7 @@
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/LCDebugLog.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
-#import "../MultitaskSupport/LCMultitaskXPCService.h"
+#import "../LiveContainerSwiftUI/MultitaskSupport/LCMultitaskXPCService.h"
 #import "../SideStoreSupport/XPCServer.h"
 #import "../LiveContainer/LivePlugInSupport/PrivateXPC.h"
 #import "../LiveContainer/LivePlugInSupport/LivePlugInServer.h"

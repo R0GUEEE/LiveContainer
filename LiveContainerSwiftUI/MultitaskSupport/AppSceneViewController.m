@@ -11,9 +11,9 @@
 #import "PiPManager.h"
 #import "Localization.h"
 #import "LCSharedUtils.h"
-#import "../LiveContainer/LCDeviceProfileCatalog.h"
+#import "../../LiveContainer/LCDeviceProfileCatalog.h"
 #import "utils.h"
-#import "../LiveContainerSwiftUI/Utilities/LCUtils.h"
+#import "../../LiveContainerSwiftUI/Utilities/LCUtils.h"
 
 
 #import "FoundationPrivate.h"

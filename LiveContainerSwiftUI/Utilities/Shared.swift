@@ -140,7 +140,12 @@ class SharedModel: ObservableObject {
         UIDevice.current.model.hasPrefix("iPhone")
     }()
     
-    static let isLiquidGlassEnabled = {
+    static let isLiquidGlassEnabled: Bool = {
+        if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern:-2), "_UISolariumEnabled") {
+            return unsafeBitCast(symbol, to: (@convention(c) () -> Bool).self)()
+        }
+        // Fallback if the private probe symbol is unavailable: inspect the host
+        // app's Info.plist (not a guest's swizzled Bundle.main).
         let hostBundle = UserDefaults.lcMainBundle() ?? Bundle.main
         if #available(iOS 19.0, *), (dyld_get_program_sdk_version() >= 0x1a0000 || UserDefaults.standard.bool(forKey: "com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck")) {
             if let compatibilityEnabled = hostBundle.infoDictionary?["UIDesignRequiresCompatibility"] as? Bool, compatibilityEnabled {
