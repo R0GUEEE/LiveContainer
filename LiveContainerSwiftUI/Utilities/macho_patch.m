@@ -139,5 +139,5 @@ NSString *LCMachOEnsureRPathAtPath(const char *path, const char *rpath)
         LCPatchAddRPath(rpath, header);
     });
 
-    return parseError;
+    return nil;
 }
