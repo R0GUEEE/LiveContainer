@@ -119,9 +119,7 @@ private struct LCManagedTweakFolderView: View {
                 }
                 .onDelete(perform: deleteTweakItems)
             } footer: {
-                Text(isRoot ? "lc.tweakView.globalFolderDesc".loc : "lc.tweakView.appFolderDesc".loc)
-                    .foregroundStyle(.gray)
-                    .font(.system(size: 12))
+                footerLabel
             }
         }
         .modifier(LCTweakLifecycleModifier(onReload: reloadAll))
@@ -282,6 +280,13 @@ private struct LCManagedTweakFolderView: View {
                 }
             }
         }
+    }
+
+    private var footerLabel: some View {
+        let key = isRoot ? "lc.tweakView.globalFolderDesc" : "lc.tweakView.appFolderDesc"
+        return Text(key.loc)
+            .foregroundStyle(.gray)
+            .font(.system(size: 12))
     }
 
     private func reloadAll() {
