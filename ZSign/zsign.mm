@@ -1,5 +1,4 @@
 #include "zsign.hpp"
-#import "zsigner.h"
 #include "common/common.h"
 #include "common/json.h"
 #include "openssl.h"
@@ -18,55 +17,8 @@
 #include <openssl/asn1.h>
 #include "timer.h"
 #include "common/log.h"
-
-
-extern "C" {
-
-NSError* makeErrorFromLog(const std::vector<std::string>& vec) {
-    NSMutableString *result = [NSMutableString string];
-    
-    for (size_t i = 0; i < vec.size(); ++i) {
-        // Convert each std::string to NSString
-        NSString *str = [NSString stringWithUTF8String:vec[i].c_str()];
-        [result appendString:str];
-        
-        // Append newline if it's not the last element
-        if (i != vec.size() - 1) {
-            [result appendString:@"\n"];
-        }
-    }
-    
-    NSDictionary* userInfo = @{
-        NSLocalizedDescriptionKey : result
-    };
-    return [NSError errorWithDomain:@"Failed to Sign" code:-1 userInfo:userInfo];
-}
-
-NSError* makePartialSignError(const std::string& failedFiles, const std::vector<std::string>& logs) {
-    NSMutableString *result = [NSMutableString string];
-
-    if (!failedFiles.empty()) {
-        [result appendString:[NSString stringWithUTF8String:failedFiles.c_str()]];
-    }
-
-    if (!logs.empty()) {
-        if (result.length > 0) {
-            [result appendString:@"\n\n"];
-        }
-        for (size_t i = 0; i < logs.size(); ++i) {
-            NSString *str = [NSString stringWithUTF8String:logs[i].c_str()];
-            [result appendString:str];
-            if (![str hasSuffix:@"\n"] && i != logs.size() - 1) {
-                [result appendString:@"\n"];
-            }
-        }
-    }
-
-    NSDictionary* userInfo = @{
-        NSLocalizedDescriptionKey : result
-    };
-    return [NSError errorWithDomain:@"Failed to Sign" code:-1 userInfo:userInfo];
-}
+#include "Utils.hpp"
+#include "zsigner.h"
 
 // copy, remove and rename back the file to prevent crash due to kernel signature cache
 // see https://developer.apple.com/documentation/security/updating-mac-software
@@ -81,6 +33,8 @@ void refreshFile(NSString* path) {
     [NSFileManager.defaultManager moveItemAtPath:newPath toPath:path error:&error];
 }
 
+
+extern "C" {
 
 int checkCert(NSData *key,
               NSString *pass,
@@ -100,7 +54,7 @@ int checkCert(NSData *key,
     }
     
     X509* cert = (X509*)zSignAsset.m_x509Cert;
-    BIO *brother1 = NULL;
+    BIO *brother1;
     unsigned long issuerHash = X509_issuer_name_hash((X509*)cert);
     if (0x817d2f7a == issuerHash) {
         brother1 = BIO_new_mem_buf(ZSignAsset::s_szAppleDevCACert, (int)strlen(ZSignAsset::s_szAppleDevCACert));
@@ -120,8 +74,6 @@ int checkCert(NSData *key,
     X509 *issuer = PEM_read_bio_X509(brother1, NULL, 0, NULL);
     
     if (!cert || !issuer) {
-        if (issuer) X509_free(issuer);
-        BIO_free(brother1);
         completionHandler(2, nil, nil, @"Error loading cert or issuer");
         return -4;
     }
@@ -130,8 +82,6 @@ int checkCert(NSData *key,
     // Extract OCSP URL from cert
     STACK_OF(ACCESS_DESCRIPTION)* aia = (STACK_OF(ACCESS_DESCRIPTION)*)X509_get_ext_d2i((X509*)cert, NID_info_access, 0, 0);
     if (!aia) {
-        X509_free(issuer);
-        BIO_free(brother1);
         completionHandler(2, nil, nil, @"No AIA (OCSP) extension found in certificate");
         return -5;
     }
@@ -149,38 +99,16 @@ int checkCert(NSData *key,
 
     
     if (!uri) {
-        sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
-        X509_free(issuer);
-        BIO_free(brother1);
         completionHandler(2, nil, nil, @"No OCSP URI found in certificate.");
         return -6;
     }
 
     OCSP_REQUEST* req = OCSP_REQUEST_new();
-    OCSP_CERTID* req_cert_id = OCSP_cert_to_id(nullptr, (X509*)cert, issuer);
-    if (!req || !req_cert_id) {
-        if (req_cert_id) OCSP_CERTID_free(req_cert_id);
-        if (req) OCSP_REQUEST_free(req);
-        sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
-        X509_free(issuer);
-        BIO_free(brother1);
-        completionHandler(2, nil, nil, @"Failed to construct OCSP request.");
-        return -7;
-    }
-    OCSP_request_add0_id(req, req_cert_id); // Ownership transferred to request
     OCSP_CERTID* cert_id = OCSP_cert_to_id(nullptr, (X509*)cert, issuer);
+    OCSP_request_add0_id(req, cert_id);  // Ownership transferred to request
+    cert_id = OCSP_cert_to_id(nullptr, (X509*)cert, issuer);
     unsigned char* der = 0;
     int len = i2d_OCSP_REQUEST(req, &der);
-    if (!cert_id || len <= 0 || !der) {
-        if (der) OPENSSL_free(der);
-        if (cert_id) OCSP_CERTID_free(cert_id);
-        OCSP_REQUEST_free(req);
-        sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
-        X509_free(issuer);
-        BIO_free(brother1);
-        completionHandler(2, nil, nil, @"Failed to serialize OCSP request.");
-        return -8;
-    }
 
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:(const char *)uri->data]]];
     [request setHTTPMethod:@"POST"];
@@ -189,13 +117,12 @@ int checkCert(NSData *key,
     [request setValue:@"application/ocsp-response" forHTTPHeaderField:@"Accept"];
     
     OPENSSL_free(der);
-    sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
+    if (aia) {
+        sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
+    }
     OCSP_REQUEST_free(req);
     X509_free(issuer);
     BIO_free(brother1);
-
-    // Retain X509 across asynchronous URLSession callback so ZSignAsset destruction doesn't leave cert dangling.
-    X509_up_ref(cert);
 
     NSURLSession *session = [NSURLSession sharedSession];
     NSURLSessionDataTask *task = [session dataTaskWithRequest:request
@@ -203,8 +130,6 @@ int checkCert(NSData *key,
                                                                 NSURLResponse * _Nullable response,
                                                                 NSError * _Nullable error) {
         if (error) {
-            OCSP_CERTID_free(cert_id);
-            X509_free(cert);
             completionHandler(2, nil, nil, error.localizedDescription);
             return;
         }
@@ -216,8 +141,6 @@ int checkCert(NSData *key,
             OCSP_RESPONSE *resp = 0;
             d2i_OCSP_RESPONSE(&resp, (const unsigned char**)&respBytes, data.length);
             if(!resp) {
-                OCSP_CERTID_free(cert_id);
-                X509_free(cert);
                 completionHandler(2, nil, nil, @"Failed to decode OCSP response.");
                 return;
             }
@@ -228,54 +151,31 @@ int checkCert(NSData *key,
             int ouIndex = X509_NAME_get_index_by_NID(subject_name, NID_organizationalUnitName, -1);
             if(ouIndex >= 0) {
                 X509_NAME_ENTRY* ext = X509_NAME_get_entry(subject_name, ouIndex);
-                ASN1_STRING* ouAsn1Str = ext ? X509_NAME_ENTRY_get_data(ext) : NULL;
-                const unsigned char *ouBytes = ouAsn1Str ? ASN1_STRING_get0_data(ouAsn1Str) : NULL;
-                int ouLen = ouAsn1Str ? ASN1_STRING_length(ouAsn1Str) : 0;
-                if (ouBytes && ouLen > 0) {
-                    organizationalUnitName = [[NSString alloc] initWithBytes:ouBytes length:(NSUInteger)ouLen encoding:NSUTF8StringEncoding];
-                }
+                ASN1_STRING* ouAsn1Str = X509_NAME_ENTRY_get_data(ext);
+                organizationalUnitName = @((const char*)ASN1_STRING_get0_data(ouAsn1Str));
             }
             NSLog(@"organizationalUnitName = %@", organizationalUnitName);
-            NSString *fullDateString = nil;
-            if (expirationDateAsn1) {
-                const unsigned char *dateBytes = ASN1_STRING_get0_data(expirationDateAsn1);
-                int dateLen = ASN1_STRING_length(expirationDateAsn1);
-                NSString *rawDate = (dateBytes && dateLen > 0)
-                    ? [[NSString alloc] initWithBytes:dateBytes length:(NSUInteger)dateLen encoding:NSASCIIStringEncoding]
-                    : nil;
-                if (rawDate.length >= 2) {
-                    if (ASN1_STRING_type(expirationDateAsn1) == V_ASN1_GENERALIZEDTIME) {
-                        fullDateString = rawDate;
-                    } else if (ASN1_STRING_type(expirationDateAsn1) == V_ASN1_UTCTIME) {
-                        NSInteger twoDigitYear = [[rawDate substringToIndex:2] integerValue];
-                        NSString *century = (twoDigitYear >= 50) ? @"19" : @"20";
-                        fullDateString = [century stringByAppendingString:rawDate];
-                    }
-                }
-            }
+            NSString *fullDateString = [NSString stringWithFormat:@"20%s", expirationDateAsn1->data];
 
             NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
             formatter.dateFormat = @"yyyyMMddHHmmss'Z'";
-            formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
-            formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-            NSDate *expirationDate = fullDateString ? [formatter dateFromString:fullDateString] : nil;
+            formatter.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+            formatter.locale = NSLocale.currentLocale;
+            NSDate *expirationDate = [formatter dateFromString:fullDateString];
 
-            int status = 2, reason = 0;
-            if (basic && OCSP_resp_find_status(basic, cert_id, &status, &reason, NULL, NULL, NULL)) {
+            int status, reason;
+            if (OCSP_resp_find_status(basic, cert_id, &status, &reason, NULL, NULL, NULL)) {
                 completionHandler(status, expirationDate, organizationalUnitName, nil);
             } else {
                 completionHandler(2, expirationDate, organizationalUnitName, nil);
             }
             
             OCSP_CERTID_free(cert_id);
-            if (basic) OCSP_BASICRESP_free(basic);
+            OCSP_BASICRESP_free(basic);
             OCSP_RESPONSE_free(resp);
-            X509_free(cert);
             
             
         } else {
-            OCSP_CERTID_free(cert_id);
-            X509_free(cert);
             completionHandler(2, nil, nil, @"Invalid response or no data");
             return;
         }
@@ -365,23 +265,14 @@ int checkCert(NSData *key,
     NSURL* bundleURL = [NSURL fileURLWithPath:appPath];
         
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSDirectoryEnumerator *enumerator = [fm enumeratorAtURL:bundleURL includingPropertiesForKeys:@[NSURLIsRegularFileKey, NSURLIsSymbolicLinkKey] options:NSDirectoryEnumerationSkipsHiddenFiles errorHandler:nil];
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtURL:bundleURL includingPropertiesForKeys:@[NSURLIsRegularFileKey] options:NSDirectoryEnumerationSkipsHiddenFiles errorHandler:nil];
     NSMutableArray* filesToSign = [NSMutableArray new];
     
     NSError* error;
     
     for (NSURL *fileURL in enumerator) {
         NSNumber *isRegularFile = nil;
-        NSNumber *isSymlink = nil;
-        [fileURL getResourceValue:&isRegularFile forKey:NSURLIsRegularFileKey error:&error];
-        [fileURL getResourceValue:&isSymlink forKey:NSURLIsSymbolicLinkKey error:&error];
-        // Versioned framework binaries (e.g. Foo.framework/Foo -> Versions/Current/Foo ->
-        // Versions/A/Foo, common in vendored/XCFramework-derived deps like OpenSSL.framework)
-        // are symlinks, not regular files. Previously they were silently skipped here, so
-        // they never got re-signed with our cert/team and kept their original (now invalid)
-        // signature, causing dyld to refuse loading them at launch. is_64bit_macho() below
-        // uses fopen(), which follows the symlink to the real mach-o payload.
-        if (![isRegularFile boolValue] && ![isSymlink boolValue]) {
+        if (![fileURL getResourceValue:&isRegularFile forKey:NSURLIsRegularFileKey error:&error] || ![isRegularFile boolValue]) {
             continue;
         }
         if(!is_64bit_macho(fileURL.path.UTF8String)) {
@@ -402,7 +293,6 @@ int checkCert(NSData *key,
     ZMachO* macho = new ZMachO();
     if (!macho->Init(path.UTF8String)) {
         ZLog::ErrorV(">>> Invalid mach-o file! %s\n", path.UTF8String);
-        delete macho;
         return false;
     }
 
@@ -411,7 +301,6 @@ int checkCert(NSData *key,
     string strCodeResourcesData;
     string strBundleId(bundleId.UTF8String);
     bool bRet = macho->Sign(&zSignAsset, true, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResourcesData);
-    delete macho;
     return bRet;
 }
 
