@@ -4632,7 +4632,6 @@ struct LCAppStorageMetrics: Sendable {
     let appDataSize: Int64
     let totalSize: Int64
 }
-            LCLaunchCatalogSync.syncFromSharedModel()
 
 struct LCCacheCleanupResult: Sendable {
     let removedItemCount: Int
