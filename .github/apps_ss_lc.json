@@ -121,8 +121,8 @@
           "releases": [
             {
               "version": "3.8.14",
-              "date": "2026-11-29T11:23:20Z",
-              "localizedDescription": "Nightly build from [1e24372](https://github.com/LiveContainer/LiveContainer/commit/1e24372): update_source.yml: react to Xcode - Build, not just releases\n    ",
+              "date": "2026-11-29T11:33:55Z",
+              "localizedDescription": "Nightly build from [c5a68a1](https://github.com/LiveContainer/LiveContainer/commit/c5a68a1): update_source.yml: only follow main builds\n    ",
               "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/nightly/LiveContainer%2BSideStore.ipa",
               "size": 41067025
             }
