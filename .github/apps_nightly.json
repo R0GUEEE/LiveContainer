@@ -15,14 +15,14 @@
       "developerName": "LiveContainer Team",
       "subtitle": "Run iOS apps without actually installing them!",
       "version": "3.8.14",
-      "versionDate": "2026-11-29T11:40:43Z",
-      "versionDescription": "Nightly build from [71eb9d2](https://github.com/R0GUEEE/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n\nThis is a nightly release [created automatically with GitHub Actions workflow]().\n",
+      "versionDate": "2026-11-29T11:49:21Z",
+      "versionDescription": "Nightly build from [0c12a8b](https://github.com/R0GUEEE/LiveContainer/commit/0c12a8b): Update AltStore source [skip ci]\n\nThis is a nightly release [created automatically with GitHub Actions workflow]().\n",
       "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/nightly/LiveContainer.ipa",
       "localizedDescription": "Run iOS apps without actually installing them!",
       "iconURL": "https://raw.githubusercontent.com/SideloadLabs/AppNest/main/screenshots/AppIcon1024.png",
       "tintColor": "#0784FC",
       "category": "utilities",
-      "size": 10321852,
+      "size": 10321850,
       "screenshotURLs": [
         "https://raw.githubusercontent.com/SideloadLabs/AppNest/main/screenshots/1.png"
       ],
@@ -81,16 +81,16 @@
       "versions": [
         {
           "version": "3.8.14",
-          "date": "2026-11-29T11:40:43Z",
-          "localizedDescription": "Nightly build from [71eb9d2](https://github.com/R0GUEEE/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n\nThis is a nightly release [created automatically with GitHub Actions workflow]().\n",
+          "date": "2026-11-29T11:49:21Z",
+          "localizedDescription": "Nightly build from [0c12a8b](https://github.com/R0GUEEE/LiveContainer/commit/0c12a8b): Update AltStore source [skip ci]\n\nThis is a nightly release [created automatically with GitHub Actions workflow]().\n",
           "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/nightly/LiveContainer.ipa",
-          "size": 10321852,
-          "commit": "71eb9d2",
-          "headline": "update_json.py: authenticate the releases lookup"
+          "size": 10321850,
+          "commit": "0c12a8b",
+          "headline": "Update AltStore source [skip ci]"
         }
       ],
-      "commit": "71eb9d2",
-      "headline": "update_json.py: authenticate the releases lookup"
+      "commit": "0c12a8b",
+      "headline": "Update AltStore source [skip ci]"
     }
   ],
   "news": []

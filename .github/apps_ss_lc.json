@@ -121,8 +121,8 @@
           "releases": [
             {
               "version": "3.8.14",
-              "date": "2026-11-29T11:40:43Z",
-              "localizedDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
+              "date": "2026-11-29T11:49:21Z",
+              "localizedDescription": "Nightly build from [0c12a8b](https://github.com/LiveContainer/LiveContainer/commit/0c12a8b): Update AltStore source [skip ci]\n    ",
               "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/nightly/LiveContainer%2BSideStore.ipa",
               "size": 41067022
             }
