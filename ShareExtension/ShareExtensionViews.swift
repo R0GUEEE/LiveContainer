@@ -1,6 +1,25 @@
 import SwiftUI
 import UIKit
 
+/// The ShareExtension target does not link LiveContainerSwiftUI, so it cannot see
+/// `LCNavStack` from Utilities/LCCompat.swift. Same shim, defined locally.
+private struct LCNavStack<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        if #available(iOS 16.0, *) {
+            NavigationStack { content }
+        } else {
+            NavigationView { content }
+                .navigationViewStyle(.stack)
+        }
+    }
+}
+
 struct ShareExtensionRootView: View {
     @ObservedObject var viewModel: ShareExtensionViewModel
     let extensionContext: NSExtensionContext?
