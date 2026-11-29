@@ -12,6 +12,7 @@
 
 #import <Foundation/Foundation.h>
 #import "utils.h"
+#import <objc/message.h>
 #import "LCMultitaskXPCService.h"
 
 static NSString *const kLCEndpointsNamespace = @"com.apple.frontboard.systemappservices";
@@ -61,13 +62,12 @@ static NSString *const kLCEndpointsNamespace = @"com.apple.frontboard.systemapps
         Class grantClass = PrivClass(RBSHereditaryGrant);
         id grant = nil;
         if (grantClass) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-            grant = [grantClass performSelector:@selector(grantWithNamespace:sourceEnvironment:attributes:)
-                                     withObject:kLCEndpointsNamespace
-                                     withObject:sourceEnv
-                                     withObject:nil];
-#pragma clang diagnostic pop
+            SEL grantSel = NSSelectorFromString(@"grantWithNamespace:sourceEnvironment:attributes:");
+            if ([grantClass respondsToSelector:grantSel]) {
+                id (*grantFn)(id, SEL, NSString *, NSString *, id) =
+                    (id (*)(id, SEL, NSString *, NSString *, id))(void *)objc_msgSend;
+                grant = grantFn(grantClass, grantSel, kLCEndpointsNamespace, sourceEnv, nil);
+            }
         }
 
         if (target) {
