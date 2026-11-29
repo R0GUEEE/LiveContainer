@@ -112,6 +112,28 @@ private struct LCManagedTweakFolderView: View {
     }
 
     var body: some View {
+        tweakList
+            .modifier(LCTweakLifecycleModifier(onReload: reloadAll))
+            .navigationTitle(navigationTitleText)
+            .toolbar { toolbarContent }
+            .modifier(LCTweakAlertModifier(errorShow: $errorShow, errorInfo: errorInfo))
+            .modifier(LCTweakInputModifiers(newFolder: newFolderInput,
+                                            rename: renameFileInput,
+                                            onNewFolder: { newFolderInput.close(result: $0) },
+                                            onRename: { renameFileInput.close(result: $0) }))
+            .modifier(LCTweakSheetModifier(transferRequest: $transferRequest,
+                                           sharedTweakURL: $sharedTweakURL,
+                                           inspectedTarget: $inspectedTweakTarget,
+                                           browsedFolder: $browsedFolderTarget,
+                                           onTransferClose: { transferRequest = nil },
+                                           onTransferSelect: performTransfer))
+    }
+
+    private var navigationTitleText: String {
+        isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent
+    }
+
+    private var tweakList: some View {
         List {
             Section {
                 ForEach(tweakItems, id: \.self) { tweakItem in
@@ -122,176 +144,6 @@ private struct LCManagedTweakFolderView: View {
                 footerLabel
             }
         }
-        .modifier(LCTweakLifecycleModifier(onReload: reloadAll))
-        .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent)
-        .toolbar { toolbarContent }
-        .alert("lc.common.error".loc, isPresented: $errorShow) {
-            Button("lc.common.ok".loc) {}
-        } message: {
-            Text(errorInfo)
-        }
-        .textFieldAlert(
-            isPresented: $newFolderInput.show,
-            title: "lc.common.enterNewFolderName".loc,
-            text: $newFolderInput.initVal,
-            placeholder: "",
-            action: { newText in
-                newFolderInput.close(result: newText)
-            },
-            actionCancel: { _ in
-                newFolderInput.close(result: "")
-            }
-        )
-        .textFieldAlert(
-            isPresented: $renameFileInput.show,
-            title: "lc.common.enterNewName".loc,
-            text: $renameFileInput.initVal,
-            placeholder: "",
-            action: { newText in
-                renameFileInput.close(result: newText)
-            },
-            actionCancel: { _ in
-                renameFileInput.close(result: "")
-            }
-        )
-        .textFieldAlert(
-            isPresented: $downloadUrlInput.show,
-            title: "Download Tweak (.dylib / .deb / .zip / .ipa)",
-            text: $downloadUrlInput.initVal,
-            placeholder: "https://",
-            action: { newText in
-                downloadUrlInput.close(result: newText)
-            },
-            actionCancel: { _ in
-                downloadUrlInput.close(result: "")
-            }
-        )
-        .betterFileImporter(
-            isPresented: $choosingTweak,
-            types: [
-                .dylib, .lcFramework, .zipArchive, .deb, .ipa, .tipa,
-                .tarArchiveCompat, .gzArchive, .tgzArchive, .xzArchive, .bz2Archive
-            ],
-            multiple: true,
-            callback: { urls in
-                Task { await installTweaks(urls) }
-            },
-            onDismiss: {
-                choosingTweak = false
-            }
-        )
-        .sheet(item: $pendingImportSession, onDismiss: {
-            pendingImportSession?.cleanup()
-            pendingImportSession = nil
-        }) { session in
-            LCTweakImportReviewSheet(
-                session: session,
-                destinationFolderURL: baseURL,
-                destinationFolderName: isRoot ? "Tweaks" : baseURL.lastPathComponent,
-                onComplete: { result in
-                    pendingImportSession = nil
-                    finalizeTweakImportResult(result)
-                },
-                onCancel: {
-                    session.cleanup()
-                    pendingImportSession = nil
-                }
-            )
-        }
-        .sheet(item: $transferRequest) { request in
-            LCTweakDestinationView(
-                onClose: {
-                    transferRequest = nil
-                },
-                onSelect: { destinationURL in
-                    performTransfer(request: request, destinationURL: destinationURL)
-                }
-            )
-        }
-        .sheet(item: Binding(
-            get: { sharedTweakURL.map { LCTweakShareURL(url: $0) } },
-            set: { if $0 == nil { sharedTweakURL = nil } }
-        )) { item in
-            ActivityViewController(activityItems: [item.url])
-        }
-        .background(inspectionSheets)
-    }
-
-    /// Split out of `body`: the full modifier chain defeats the type checker.
-    private var inspectionSheets: some View {
-        Color.clear
-            .sheet(item: $inspectedTweakTarget) { target in
-                LCTweakBinarySummaryView(executableURL: target.executableURL, title: target.title)
-            }
-            .sheet(item: $browsedFolderTarget) { target in
-                LCTweakFolderBrowserView(folderURL: target.folderURL, title: target.title)
-            }
-    }
-
-    /// Moved out of `body`: the toolbar's nesting defeats the type checker inline.
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .navigationBarLeading) {
-            if let destinationMode, isRoot {
-                Button("lc.common.close".loc, action: destinationMode.onClose)
-            }
-        }
-
-        ToolbarItem(placement: .navigationBarTrailing) {
-            if let destinationMode {
-                Button("Select Here") {
-                    destinationMode.onSelect(baseURL)
-                }
-            } else if !(isTweakSigning || isImportingTweaks) && LCSharedUtils.certificatePassword() != nil {
-                Button {
-                    Task { await signAllTweaks() }
-                } label: {
-                    Label("sign".loc, systemImage: "signature")
-                }
-            }
-        }
-
-        ToolbarItem(placement: .navigationBarTrailing) {
-            if !isDestinationMode {
-                if !(isTweakSigning || isImportingTweaks) {
-                    Menu {
-                        Button {
-                            choosingTweak = true
-                        } label: {
-                            Label("lc.tweakView.importTweak".loc, systemImage: "square.and.arrow.down")
-                        }
-
-                        Button {
-                            Task { await downloadTweakFromURL() }
-                        } label: {
-                            Label("Download from URL", systemImage: "link.badge.plus")
-                        }
-
-                        Button {
-                            Task { await createNewFolder() }
-                        } label: {
-                            Label("lc.tweakView.newFolder".loc, systemImage: "folder.badge.plus")
-                        }
-                    } label: {
-                        Label("add", systemImage: "plus")
-                    }
-                } else {
-                    ProgressView().progressViewStyle(.circular)
-                }
-            }
-        }
-    }
-
-    private var footerLabel: some View {
-        let key = isRoot ? "lc.tweakView.globalFolderDesc" : "lc.tweakView.appFolderDesc"
-        return Text(key.loc)
-            .foregroundStyle(.gray)
-            .font(.system(size: 12))
-    }
-
-    private func reloadAll() {
-        reloadTweakItems()
-        syncRootTweakFoldersIfNeeded()
     }
 
     @ViewBuilder
@@ -958,5 +810,83 @@ private struct LCTweakLifecycleModifier: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .lcTweakManagementDidChange)) { _ in
                 onReload()
             }
+    }
+}
+
+// MARK: - Composable modifiers
+//
+// body is deliberately a chain of these: a single expression holding the list,
+// title, toolbar, alerts, text-field prompts and four sheets is beyond what the
+// SwiftUI type checker will resolve in a reasonable time.
+
+private struct LCTweakAlertModifier: ViewModifier {
+    @Binding var errorShow: Bool
+    let errorInfo: String
+
+    func body(content: Content) -> some View {
+        content
+            .alert("lc.common.error".loc, isPresented: $errorShow) {
+                Button("lc.common.ok".loc) {}
+            } message: {
+                Text(errorInfo)
+            }
+    }
+}
+
+private struct LCTweakInputModifiers: ViewModifier {
+    @ObservedObject var newFolder: InputHelper
+    @ObservedObject var rename: InputHelper
+    let onNewFolder: (String?) -> Void
+    let onRename: (String?) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldAlert(
+                isPresented: $newFolder.show,
+                title: "lc.common.enterNewFolderName".loc,
+                text: $newFolder.initVal,
+                placeholder: "",
+                action: { onNewFolder($0) },
+                actionCancel: { _ in onNewFolder("") }
+            )
+            .textFieldAlert(
+                isPresented: $rename.show,
+                title: "lc.common.enterNewName".loc,
+                text: $rename.initVal,
+                placeholder: "",
+                action: { onRename($0) },
+                actionCancel: { _ in onRename("") }
+            )
+    }
+}
+
+private struct LCTweakSheetModifier: ViewModifier {
+    @Binding var transferRequest: LCTweakTransferRequest?
+    @Binding var sharedTweakURL: URL?
+    @Binding var inspectedTarget: LCTweakInspectTarget?
+    @Binding var browsedFolder: LCTweakBrowseTarget?
+
+    let onTransferClose: () -> Void
+    let onTransferSelect: (LCTweakTransferRequest, URL) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $transferRequest) { request in
+                LCTweakDestinationView(
+                    onClose: onTransferClose,
+                    onSelect: { onTransferSelect(request, $0) }
+                )
+            }
+            .sheet(item: $sharedTweakURL, content: shareSheet)
+            .sheet(item: $inspectedTarget) { target in
+                LCTweakBinarySummaryView(executableURL: target.executableURL, title: target.title)
+            }
+            .sheet(item: $browsedFolder) { target in
+                LCTweakFolderBrowserView(folderURL: target.folderURL, title: target.title)
+            }
+    }
+
+    private func shareSheet(_ url: URL) -> some View {
+        ActivityViewController(activityItems: [url])
     }
 }
