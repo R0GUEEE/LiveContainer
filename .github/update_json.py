@@ -143,7 +143,7 @@ def update_json_file_release(repo_url, json_file, latest_release):
         print(f"Error writing to JSON file: {e}")
         raise
 
-def update_json_file_nightly(json_file, nightly_release):
+def update_json_file_nightly(json_file, json_path, nightly_release):
     if isinstance(nightly_release, list) and nightly_release:
         nightly_release = next((item for item in nightly_release if item["tag_name"] == "nightly"), None)
     else:
@@ -151,7 +151,7 @@ def update_json_file_nightly(json_file, nightly_release):
         return
 
     try:
-        with open(json_file, "r") as file:
+        with open(json_path, "r") as file:
             data = json.load(file)
     except json.JSONDecodeError as e:
         print(f"Error reading JSON file: {e}")
@@ -351,7 +351,10 @@ def main():
         fetched_data_latest = fetch_latest_release(repo_url, is_nightly)
         if is_nightly:
             json_file = "./.github/apps_nightly.json"
-            update_json_file_nightly(json_file, fetched_data_latest)
+            # Update in place. This used to be wrapped in with open(json_file) as
+            # file, which rebound the name — the write then went to the closed
+            # file object and apps_nightly.json was never touched.
+            update_json_file_nightly(json_file, json_file, fetched_data_latest)
             update_json_file_release_ss_lc(repo_url, "./.github/apps_ss_lc.json", fetched_data_latest, True)
         else:
             json_file = "./.github/apps.json"
