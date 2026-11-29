@@ -134,25 +134,6 @@ class LCContainer : ObservableObject, Hashable {
     @Published var spoofWebCanvasSeed: String
     @Published var spoofWebColorDepth: Int
     @Published var spoofFeatureOverrides: [String: Bool]
-    @Published var strictTestMode: Bool
-    @Published var strictAutoWipeOnExit: Bool
-    @Published var blockDeviceInfoReads: Bool
-    @Published var spoofProfileEnabled: Bool
-    @Published var spoofDeviceName: String
-    @Published var spoofDeviceModel: String
-    @Published var spoofSystemName: String
-    @Published var spoofSystemVersion: String
-    @Published var spoofLocaleIdentifier: String
-    @Published var spoofTimeZoneIdentifier: String
-    @Published var spoofBatteryLevel: Double
-    @Published var spoofBatteryState: Int
-    @Published var spoofLowPowerModeEnabled: Bool
-    @Published var spoofSubscriberIdentifier: String
-    @Published var spoofSubscriberCarrierTokenBase64: String
-    @Published var spoofSubscriberSIMInsertedEnabled: Bool
-    @Published var spoofSubscriberSIMInserted: Bool
-    @Published var spoofRadioAccessTechnology: String
-    @Published var spoofHardwareModel: String
     private var infoDict : [String:Any]?
     
     public var containerURL : URL {

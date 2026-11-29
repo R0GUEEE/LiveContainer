@@ -35,16 +35,12 @@ import Intents
 
         // Reconnect persistent background URLSession downloads on launch.
         Task { @MainActor in
-            _ = LCDownloadManager.shared
             AltStoreSourcesViewModel.shared.loadSourcesIfNeeded()
         }
         
         return true
     }
 
-    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
-        LCDownloadManager.shared.handleEventsForBackgroundSession(identifier: identifier, completionHandler: completionHandler)
-    }
     
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
@@ -73,26 +69,6 @@ class SceneDelegate: NSObject, UIWindowSceneDelegate, ObservableObject { // Make
 
 
 @objc extension UIApplication {
-    private var lcActiveKeyWindow: UIWindow? {
-        let windowScenes = connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .sorted { lhs, rhs in
-                lhs.activationState == .foregroundActive && rhs.activationState != .foregroundActive
-            }
-        
-        for scene in windowScenes {
-            if let keyWindow = scene.keyWindow {
-                return keyWindow
-            }
-            if let keyWindow = scene.windows.first(where: { $0.isKeyWindow }) {
-                return keyWindow
-            }
-            if let firstWindow = scene.windows.first {
-                return firstWindow
-            }
-        }
-        return nil
-    }
     private var lcActiveKeyWindow: UIWindow? {
         let windowScenes = connectedScenes
             .compactMap { $0 as? UIWindowScene }

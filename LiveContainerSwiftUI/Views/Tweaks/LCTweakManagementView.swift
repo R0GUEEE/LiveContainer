@@ -536,7 +536,28 @@ private struct LCManagedTweakFolderView: View {
             show("Enter a valid http:// or https:// download URL.")
             return
         }
-        LCDownloadManager.shared.enqueueTweakDownload(url: url, destinationFolder: baseURL)
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                show("Download failed: HTTP \(http.statusCode).")
+                return
+            }
+            var fileName = response.suggestedFilename
+            if fileName == nil || fileName?.isEmpty == true {
+                fileName = url.lastPathComponent
+            }
+            guard let fileName, !fileName.isEmpty else {
+                show("Download failed: no file name.")
+                return
+            }
+            let destination = baseURL.appendingPathComponent(fileName)
+            try data.write(to: destination, options: .atomic)
+            reloadTweakItems()
+            syncRootTweakFoldersIfNeeded()
+            postChange()
+        } catch {
+            show(error)
+        }
     }
 
     private func createNewFolder() async {
