@@ -85,7 +85,6 @@ void NSFMGuestHooksInit(void) {
             saveCachedSymbol(@"webKitHeader", dscPtr, (uintptr_t)webKitHeader - (uintptr_t)dscPtr);
         }
     }
-    updateWebKitTextBounds();
     
     swizzle(NSFileManager.class, @selector(createDirectoryAtPath:withIntermediateDirectories:attributes:error:), @selector(hook_createDirectoryAtPath:withIntermediateDirectories:attributes:error:));
     
