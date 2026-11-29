@@ -5,6 +5,9 @@ import requests
 import os
 from datetime import datetime
 
+_REPO_URL = "Mod4-Da-GOAT/LiveContainer"
+
+
 def prepare_description(text):
     if not text:
         # Nightly releases created through nightly-release can carry no body;
@@ -121,11 +124,11 @@ def update_json_file_release(repo_url, json_file, latest_release):
         "caption": f"Update of LiveContainer just got released!",
         "date": latest_release["published_at"],
         "identifier": news_identifier,
-        "imageURL": "https://raw.githubusercontent.com/Mod4-Da-GOAT/livecontainer/main/screenshots/release.png",
+        "imageURL": f"https://raw.githubusercontent.com/{_REPO_URL}/main/screenshots/release.png",
         "notify": True,
         "tintColor": "#0784FC",
         "title": f"{full_version} - LiveContainer  {date_string}",
-        "url": f"https://github.com/Mod4-Da-GOAT/LiveContainer/releases/tag/{tag}"
+        "url": f"https://github.com/{_REPO_URL}/releases/tag/{tag}"
     }
 
     news_entry_exists = any(item["identifier"] == news_identifier for item in data["news"])
@@ -170,7 +173,7 @@ def update_json_file_nightly(json_file, nightly_release):
     commit_msg = os.environ.get("commit_msg", "").strip()
 
     description = f"""\
-Nightly build from [{commit_sha}](https://github.com/Mod4-Da-GOAT/livecontainer/commit/{commit_sha}):\
+Nightly build from [{commit_sha}](https://github.com/{_REPO_URL}/commit/{commit_sha}):\
  {commit_msg}
 
 This is a nightly release [created automatically with GitHub Actions workflow]({nightly_link}).
@@ -336,7 +339,12 @@ Nightly build from [{commit_sha}](https://github.com/LiveContainer/LiveContainer
 
 
 def main():
-    repo_url = "Mod4-Da-GOAT/LiveContainer"
+    # Releases, assets and commit links belong to the repository this workflow
+    # runs in; the old hard-coded upstream fork has no nightly assets any more,
+    # so every update ended with "IPA file not found in release assets".
+    global _REPO_URL
+    _REPO_URL = os.environ.get("GITHUB_REPOSITORY", _REPO_URL)
+    repo_url = _REPO_URL
     is_nightly = "NIGHTLY_LINK" in os.environ
 
     try:
