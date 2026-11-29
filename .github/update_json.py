@@ -26,6 +26,11 @@ def fetch_latest_release(repo_url, is_nightly: bool):
     headers = {
         "Accept": "application/vnd.github+json",
     }
+    # Unauthenticated calls share the runner IP's 60/hour pool and fail with 403
+    # rate limit exceeded as soon as builds and this workflow overlap.
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         response = requests.get(api_url, headers=headers)
         response.raise_for_status()
