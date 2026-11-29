@@ -122,6 +122,57 @@ static void replaceDylinkerWithIDDylibCommand(struct dylinker_command* dylinkerC
     strlcpy((char *)newDylibCommand + newDylibCommand->dylib.name.offset, name, nameSize);
 }
 
+static bool lcHasRPathCommand(struct mach_header_64 *header, const char *path) {
+    if (!header || !path) {
+        return false;
+    }
+    uintptr_t cursor = (uintptr_t)header + sizeof(struct mach_header_64);
+    uintptr_t end = cursor + header->sizeofcmds;
+    for (uint32_t i = 0; i < header->ncmds && cursor < end; i++) {
+        struct load_command *cmd = (struct load_command *)cursor;
+        if (cmd->cmdsize == 0) {
+            break;
+        }
+        if (cmd->cmd == LC_RPATH) {
+            struct rpath_command *rpath = (struct rpath_command *)cmd;
+            const char *existing = (const char *)cmd + rpath->path.offset;
+            if (strncmp(existing, path, cmd->cmdsize - rpath->path.offset) == 0) {
+                return true;
+            }
+        }
+        cursor += cmd->cmdsize;
+    }
+    return false;
+}
+
+// Lowest section file offset — the point beyond which the load commands can no
+// longer grow without overwriting section data. UINT32_MAX when no sections.
+static uint32_t lcMinHeaderDataOffset(struct mach_header_64 *header) {
+    if (!header) {
+        return UINT32_MAX;
+    }
+    uintptr_t cursor = (uintptr_t)header + sizeof(struct mach_header_64);
+    uintptr_t end = cursor + header->sizeofcmds;
+    uint32_t min = UINT32_MAX;
+    for (uint32_t i = 0; i < header->ncmds && cursor < end; i++) {
+        struct load_command *cmd = (struct load_command *)cursor;
+        if (cmd->cmdsize == 0) {
+            break;
+        }
+        if (cmd->cmd == LC_SEGMENT_64) {
+            struct segment_command_64 *seg = (struct segment_command_64 *)cmd;
+            struct section_64 *sections = (struct section_64 *)(seg + 1);
+            for (uint32_t s = 0; s < seg->nsects; s++) {
+                if (sections[s].offset < min) {
+                    min = sections[s].offset;
+                }
+            }
+        }
+        cursor += cmd->cmdsize;
+    }
+    return min;
+}
+
 static void insertRPathCommand(const char *path, struct mach_header_64 *header) {
     if (!path || !header || header->magic != MH_MAGIC_64) {
         return;
