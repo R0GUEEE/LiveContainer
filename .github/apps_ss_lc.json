@@ -16,7 +16,7 @@
       "subtitle": "Run iOS apps without actually installing them!",
       "version": "3.8.14",
       "versionDate": "2026-11-29T10:21:33Z",
-      "versionDescription": "Nightly build from [d807123](https://github.com/LiveContainer/LiveContainer/commit/d807123): update_json.py: write apps_nightly.json through its path\n    ",
+      "versionDescription": "Nightly build from [6568baf](https://github.com/LiveContainer/LiveContainer/commit/6568baf): update_json.py: log which branch runs (temporary probe)\n    ",
       "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
       "localizedDescription": "Run iOS apps without actually installing them!",
       "iconURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png",
@@ -82,7 +82,7 @@
         {
           "version": "3.8.14",
           "date": "2026-11-29T10:21:33Z",
-          "localizedDescription": "Nightly build from [d807123](https://github.com/LiveContainer/LiveContainer/commit/d807123): update_json.py: write apps_nightly.json through its path\n    ",
+          "localizedDescription": "Nightly build from [6568baf](https://github.com/LiveContainer/LiveContainer/commit/6568baf): update_json.py: log which branch runs (temporary probe)\n    ",
           "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
           "size": 41067043
         },
@@ -121,10 +121,10 @@
           "releases": [
             {
               "version": "3.8.14",
-              "date": "2026-11-29T10:53:09Z",
-              "localizedDescription": "Nightly build from [cac3908](https://github.com/LiveContainer/LiveContainer/commit/cac3908): update_json.py: actually rewrite apps_nightly.json\n    ",
+              "date": "2026-11-29T10:58:10Z",
+              "localizedDescription": "Nightly build from [d807123](https://github.com/LiveContainer/LiveContainer/commit/d807123): update_json.py: write apps_nightly.json through its path\n    ",
               "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/nightly/LiveContainer%2BSideStore.ipa",
-              "size": 41067018
+              "size": 41067030
             }
           ]
         },
@@ -134,7 +134,7 @@
             {
               "version": "3.8.14",
               "date": "2026-11-29T10:21:33Z",
-              "localizedDescription": "Nightly build from [d807123](https://github.com/LiveContainer/LiveContainer/commit/d807123): update_json.py: write apps_nightly.json through its path\n    ",
+              "localizedDescription": "Nightly build from [6568baf](https://github.com/LiveContainer/LiveContainer/commit/6568baf): update_json.py: log which branch runs (temporary probe)\n    ",
               "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
               "size": 41067043
             },
