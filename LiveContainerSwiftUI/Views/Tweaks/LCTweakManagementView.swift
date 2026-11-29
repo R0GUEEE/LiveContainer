@@ -112,8 +112,20 @@ private struct LCManagedTweakFolderView: View {
     }
 
     var body: some View {
-        tweakListContent
-            .modifier(LCTweakLifecycleModifier(onReload: reloadAll))
+        List {
+            Section {
+                ForEach(tweakItems, id: \.self) { tweakItem in
+                    row(for: tweakItem)
+                }
+                .onDelete(perform: deleteTweakItems)
+            } footer: {
+                Text(isRoot ? "lc.tweakView.globalFolderDesc".loc : "lc.tweakView.appFolderDesc".loc)
+                    .foregroundStyle(.gray)
+                    .font(.system(size: 12))
+            }
+        }
+        .modifier(LCTweakLifecycleModifier(onReload: reloadAll))
+        .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent)
         .toolbar { toolbarContent }
         .alert("lc.common.error".loc, isPresented: $errorShow) {
             Button("lc.common.ok".loc) {}
@@ -270,6 +282,11 @@ private struct LCManagedTweakFolderView: View {
                 }
             }
         }
+    }
+
+    private func reloadAll() {
+        reloadTweakItems()
+        syncRootTweakFoldersIfNeeded()
     }
 
     @ViewBuilder
@@ -922,30 +939,6 @@ private struct LCTweakFolderBrowserView: View {
             }
             .navigationViewStyle(StackNavigationViewStyle())
         }
-    }
-}
-
-    /// Split out of `body`: the whole chain as one expression defeats the type checker.
-    private var tweakListContent: some View {
-var body: some View {
-    List {
-        Section {
-            ForEach(tweakItems, id: \.self) { tweakItem in
-                row(for: tweakItem)
-            }
-            .onDelete(perform: deleteTweakItems)
-        } footer: {
-            Text(isRoot ? "lc.tweakView.globalFolderDesc".loc : "lc.tweakView.appFolderDesc".loc)
-                .foregroundStyle(.gray)
-                .font(.system(size: 12))
-        }
-    }
-            .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent)
-    }
-
-    private func reloadAll() {
-        reloadTweakItems()
-        syncRootTweakFoldersIfNeeded()
     }
 }
 
