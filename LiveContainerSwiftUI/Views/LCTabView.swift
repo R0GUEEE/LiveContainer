@@ -36,7 +36,7 @@ struct LCTabView: View {
                 }
                 .tag(LCTabIdentifier.apps)
             if DataManager.shared.model.multiLCStatus != 2 {
-                LCTweaksView()
+                LCTweakListView()
                     .tabItem{
                         Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
                     }

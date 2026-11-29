@@ -10,6 +10,7 @@
 #include "../LiveContainer/LCSharedUtils.h"
 #include "Utilities/LCUtils.h"
 #include "Utilities/unarchive.h"
+#include "Utilities/macho_patch.h"
 #include "MultitaskSupport/AppSceneViewController.h"
 #include "MultitaskSupport/DecoratedAppSceneViewController.h"
 #include "MultitaskSupport/LCStatusBarManager.h"
