@@ -345,9 +345,19 @@ def main():
     global _REPO_URL
     _REPO_URL = os.environ.get("GITHUB_REPOSITORY", _REPO_URL)
     repo_url = _REPO_URL
-    is_nightly = "NIGHTLY_LINK" in os.environ
-
-    print(f"update: repo={repo_url} nightly={is_nightly} files={sorted(os.listdir('.github'))}")
+    # The workflow does not export NIGHTLY_LINK, so decide from the payload.
+    payload_path = os.environ.get("GITHUB_EVENT_PATH", "")
+    if payload_path and os.path.exists(payload_path):
+        with open(payload_path) as file:
+            payload = json.load(file)
+        if "workflow_run" in payload:
+            is_nightly = True
+        elif "release" in payload:
+            is_nightly = payload["release"].get("tag_name") == "nightly"
+        else:
+            is_nightly = False
+    else:
+        is_nightly = "NIGHTLY_LINK" in os.environ
 
     try:
         fetched_data_latest = fetch_latest_release(repo_url, is_nightly)
