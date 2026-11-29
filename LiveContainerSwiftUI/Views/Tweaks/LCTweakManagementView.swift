@@ -112,27 +112,8 @@ private struct LCManagedTweakFolderView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                ForEach(tweakItems, id: \.self) { tweakItem in
-                    row(for: tweakItem)
-                }
-                .onDelete(perform: deleteTweakItems)
-            } footer: {
-                Text(isRoot ? "lc.tweakView.globalFolderDesc".loc : "lc.tweakView.appFolderDesc".loc)
-                    .foregroundStyle(.gray)
-                    .font(.system(size: 12))
-            }
-        }
-        .onAppear {
-            reloadTweakItems()
-            syncRootTweakFoldersIfNeeded()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .lcTweakManagementDidChange)) { _ in
-            reloadTweakItems()
-            syncRootTweakFoldersIfNeeded()
-        }
-        .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent)
+        tweakListContent
+            .modifier(LCTweakLifecycleModifier(onReload: reloadAll))
         .toolbar { toolbarContent }
         .alert("lc.common.error".loc, isPresented: $errorShow) {
             Button("lc.common.ok".loc) {}
@@ -941,5 +922,43 @@ private struct LCTweakFolderBrowserView: View {
             }
             .navigationViewStyle(StackNavigationViewStyle())
         }
+    }
+}
+
+    /// Split out of `body`: the whole chain as one expression defeats the type checker.
+    private var tweakListContent: some View {
+var body: some View {
+    List {
+        Section {
+            ForEach(tweakItems, id: \.self) { tweakItem in
+                row(for: tweakItem)
+            }
+            .onDelete(perform: deleteTweakItems)
+        } footer: {
+            Text(isRoot ? "lc.tweakView.globalFolderDesc".loc : "lc.tweakView.appFolderDesc".loc)
+                .foregroundStyle(.gray)
+                .font(.system(size: 12))
+        }
+    }
+            .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent)
+    }
+
+    private func reloadAll() {
+        reloadTweakItems()
+        syncRootTweakFoldersIfNeeded()
+    }
+}
+
+/// Runs the folder's reload hooks when the view appears and whenever an import
+/// elsewhere (deb side-load, IPA harvest) changes tweak folders.
+private struct LCTweakLifecycleModifier: ViewModifier {
+    let onReload: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear(perform: onReload)
+            .onReceive(NotificationCenter.default.publisher(for: .lcTweakManagementDidChange)) { _ in
+                onReload()
+            }
     }
 }
