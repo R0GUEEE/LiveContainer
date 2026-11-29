@@ -347,6 +347,8 @@ def main():
     repo_url = _REPO_URL
     is_nightly = "NIGHTLY_LINK" in os.environ
 
+    print(f"update: repo={repo_url} nightly={is_nightly} files={sorted(os.listdir('.github'))}")
+
     try:
         fetched_data_latest = fetch_latest_release(repo_url, is_nightly)
         if is_nightly:
