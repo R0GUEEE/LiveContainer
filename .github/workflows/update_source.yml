@@ -3,11 +3,17 @@ name: Update AltStore Source
 on:
   release:
     types: [published]
+  # Nightly IPCAs are produced by the Xcode - Build workflow, not by a release
+  # event, so the nightly source only ever moves if this workflow watches it.
+  workflow_run:
+    workflows: ["Xcode - Build"]
+    types: [completed]
   workflow_dispatch:
 
 jobs:
   update-source:
     runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
 
     permissions:
       contents: write
