@@ -1,11 +1,11 @@
 //
-//  LCTweaksView.swift
+//  LCTweakListView.swift
 //  LiveContainerSwiftUI
 //
 
 import SwiftUI
 
-struct LCTweaksView: View {
+struct LCTweakListView: View {
     var body: some View {
         NavigationView {
             LCTweakManagementRootView()
