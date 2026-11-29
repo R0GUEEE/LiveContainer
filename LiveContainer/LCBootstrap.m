@@ -477,6 +477,18 @@ typedef struct {
     char *mainExecutablePathUnreal;     // 0x30
     size_t mainExecutablePathUnrealLen; // 0x38
 } DyldConfig;
+
+// Field names used by hook__NSGetExecutablePath_overwriteExecPath below; the
+// layout is the older dyld one (0x10 = iOS 15..18.3.2, 0x20 = 18.4+), which is
+// what that hook probes for.
+typedef struct {
+    void *gap_0x0[2];                  // 0x00, 0x08
+    char *mainExecutablePath_old;      // 0x10
+    void *gap_0x18;                    // 0x18
+    char *mainExecutablePath_18_4;     // 0x20
+    size_t mainExecutablePathLen_27_0; // 0x28
+} DyldConfigCompat;
+
 typedef struct {
     void *gap_0x0;
     DyldConfig *dyldConfig;
@@ -484,7 +496,7 @@ typedef struct {
 
 int hook__NSGetExecutablePath_overwriteExecPath(DyldAPI* dyldApiInstancePtr, char* newPath, uint32_t* bufsize) {
     assert(dyldApiInstancePtr != 0);
-    DyldConfig* dyldConfig = dyldApiInstancePtr->dyldConfig;
+    DyldConfigCompat* dyldConfig = (DyldConfigCompat *)dyldApiInstancePtr->dyldConfig;
     assert(dyldConfig != 0);
     
     char** mainExecutablePathPtr = 0;
