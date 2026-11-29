@@ -5,17 +5,16 @@
 + (NSString *)appGroupID;
 + (NSURL*) appGroupPath;
 + (NSString *)certificatePassword;
-+ (BOOL)launchToGuestApp;
++ (BOOL)launchToGuestAppWithClassicMode:(NSUInteger)classicMode;
 + (BOOL)launchToGuestAppWithURL:(NSURL *)url;
 + (void)setWebPageUrlForNextLaunch:(NSString*)urlString;
-+ (NSString*)getAppRunningLCSchemeWithBundleId:(NSString*)bundleId;
++ (BOOL)isLCSchemeInUse:(NSString*)lc;
 + (NSString*)getContainerUsingLCSchemeWithFolderName:(NSString*)folderName;
-+ (void)setAppRunningByThisLC:(NSString*)bundleId;
-+ (void)setContainerUsingByThisLC:(NSString*)folderName;
++ (void)setContainerUsingByLC:(NSString*)lc folderName:(NSString*)folderName auditToken:(uint64_t)val57;
 + (void)moveSharedAppFolderBack;
-+ (void)removeAppRunningByLC:(NSString*)LCScheme;
-+ (void)removeContainerUsingByLC:(NSString*)LCScheme;
-+ (NSBundle*)findBundleWithBundleId:(NSString*)bundleId;
++ (NSBundle*)findBundleWithBundleId:(NSString*)bundleId isSharedAppOut:(bool*)isSharedAppOut;
 + (void)dumpPreferenceToPath:(NSString*)plistLocationTo dataUUID:(NSString*)dataUUID;
 + (NSString*)findDefaultContainerWithBundleId:(NSString*)bundleId;
++ (NSArray<NSString*>*)lcUnorderedUrlSchemes;
++ (NSArray<NSString*>*)lcUrlSchemes;
 @end

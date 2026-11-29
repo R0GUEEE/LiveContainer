@@ -52,7 +52,7 @@
 
 @interface UIMutableApplicationSceneSettings : UIApplicationSceneSettings
 @property (assign,nonatomic) UIDeviceOrientation deviceOrientation;
-- (void)setInterfaceOrientation:(NSInteger)o;
+- (void)setInterfaceOrientation:(UIInterfaceOrientation)o;
 @end
 
 
@@ -64,23 +64,67 @@
 @end
 
 
-
-@interface FBSMutableSceneParameters : NSObject
-@property(nonatomic, copy) UIMutableApplicationSceneSettings *settings;
-@end
-
-
 @interface FBSSceneParameters : NSObject
 @property(nonatomic, copy) UIApplicationSceneSettings *settings;
 @property(nonatomic, copy) UIApplicationSceneClientSettings *clientSettings;
 - (instancetype)initWithXPCDictionary:(NSDictionary*)dict;
 @end
 
+@interface FBSMutableSceneParameters : FBSSceneParameters
+@property(nonatomic, copy) UIMutableApplicationSceneSettings *settings;
+@end
+
 @interface UIWindow (private)
 - (void)setAutorotates:(BOOL)autorotates forceUpdateInterfaceOrientation:(BOOL)force;
 @end
 
+@interface _LSOpenConfiguration : NSObject
+@property(nonatomic, copy) NSDictionary *frontBoardOptions;
+@end
+
+extern NSString* FBSOpenApplicationOptionKeyActivateAsClassic;
+extern NSString* FBSOpenApplicationOptionKeyPayloadURL;
+
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
 - (BOOL)openApplicationWithBundleID:(NSString *)arg1 ;
+- (BOOL)openURL:(id)url;
+- (BOOL)isApplicationAvailableToOpenURL:(id)arg1 error:(id*)arg2;
+- (void)openApplicationWithBundleIdentifier:(NSString *)bundleID
+                              configuration:(_LSOpenConfiguration *)configuration
+                          completionHandler:(void (^)(BOOL, NSError *))completion;
+- (void)openApplicationWithBundleIdentifier:(NSString *)bundleID
+                         usingConfiguration:(_LSOpenConfiguration *)configuration
+                          completionHandler:(void (^)(BOOL, NSError *))completion;
+@end
+
+@interface UICustomViewMenuElement : UIMenuElement
++ (instancetype)elementWithViewProvider:(UIView *(^)(UICustomViewMenuElement *element))provider;
+
+@end
+
+@interface UINavigationBar(private)
+- (UIFont *)_defaultTitleFont;
+@end
+
+@interface _UIPrototypingMenuSlider : UISlider
+@property(nonatomic, assign, readwrite) CGFloat stepSize;
+@end
+
+@interface UISceneActivationRequestOptions(private)
+-(void)_setRequestFullscreen:(BOOL)arg1;
+@end
+
+@interface _UIButtonBarStackView : UIView
+- (void)setSpacing:(CGFloat)spacing;
+@end
+
+@interface UIView(private)
+- (UIViewController *)_viewDelegate;
+- (void)setSafeAreaInsets:(UIEdgeInsets)safeAreaInsets;
+@end
+
+
+@interface DOCConfiguration : NSObject
+- (void)setHostIdentifier:(NSString *)ignored;
 @end

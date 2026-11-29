@@ -1,9 +1,15 @@
 #import "LCSharedUtils.h"
+#import "FoundationPrivate.h"
 #import "UIKitPrivate.h"
+#import "utils.h"
+@import MachO;
 
 extern NSUserDefaults *lcUserDefaults;
 extern NSString *lcAppUrlScheme;
 extern NSBundle *lcMainBundle;
+
+NSString* FBSOpenApplicationOptionKeyActivateAsClassic = @"__ActivateAsClassic";
+NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
 @implementation LCSharedUtils
 
@@ -11,7 +17,38 @@ extern NSBundle *lcMainBundle;
     static NSString* ans = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        ans = [[lcMainBundle.bundleIdentifier componentsSeparatedByString:@"."] lastObject];
+#if !TARGET_OS_SIMULATOR
+        void* taskSelf = SecTaskCreateFromSelf(NULL);
+        CFErrorRef error = NULL;
+        CFTypeRef cfans = SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.developer.team-identifier"), &error);
+        if(cfans && CFGetTypeID(cfans) == CFStringGetTypeID()) {
+            ans = (__bridge NSString*)cfans;
+        }
+        CFRelease(taskSelf);
+#endif
+        if(!ans) {
+            // the above seems not to work if the device is jailbroken by Palera1n, so we use the public api one as backup
+            // https://stackoverflow.com/a/11841898
+            NSString *tempAccountName = @"bundleSeedID";
+            NSDictionary *query = @{
+                (__bridge NSString *)kSecClass : (__bridge NSString *)kSecClassGenericPassword,
+                (__bridge NSString *)kSecAttrAccount : tempAccountName,
+                (__bridge NSString *)kSecAttrService : @"",
+                (__bridge NSString *)kSecReturnAttributes: (__bridge NSNumber *)kCFBooleanTrue,
+            };
+            CFDictionaryRef result = nil;
+            OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, (CFTypeRef *)&result);
+            if (status == errSecItemNotFound)
+                status = SecItemAdd((__bridge CFDictionaryRef)query, (CFTypeRef *)&result);
+            if (status == errSecSuccess) {
+                status = SecItemDelete((__bridge CFDictionaryRef)query); // remove temp item
+                NSDictionary *dict = (__bridge_transfer NSDictionary *)result;
+                NSString *accessGroup = dict[(__bridge NSString *)kSecAttrAccessGroup];
+                NSArray *components = [accessGroup componentsSeparatedByString:@"."];
+                NSString *bundleSeedID = [[components objectEnumerator] nextObject];
+                ans = bundleSeedID;
+            }
+        }
     });
     return ans;
 }
@@ -21,10 +58,8 @@ extern NSBundle *lcMainBundle;
     static NSString *appGroupID = @"Unknown";
     dispatch_once(&once, ^{
         NSArray* possibleAppGroups = @[
-            [@"group.com.SideStore.SideStore." stringByAppendingString:[self teamIdentifier]],
-            [@"group.com.rileytestut.AltStore." stringByAppendingString:[self teamIdentifier]],
-            @"group.com.SideStore.SideStore",
-            @"group.com.rileytestut.AltStore"
+            [@"group.com.SideStore.SideStore" stringByAppendingPathExtension:[self teamIdentifier]],
+            [@"group.com.rileytestut.AltStore" stringByAppendingPathExtension:[self teamIdentifier]]
         ];
         
         // we prefer app groups with "Apps" in it, which indicate this app group is actually used by the store.
@@ -50,6 +85,26 @@ extern NSBundle *lcMainBundle;
             appGroupID = group;
             return;
         }
+        
+        // if no possibleAppGroup is found, we detect app group from entitlement file
+        // Cache app group after importing cert so we don't have to analyze executable every launch
+        NSString *cached = [lcUserDefaults objectForKey:@"LCAppGroupID"];
+        if (cached && [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:cached]) {
+            appGroupID = cached;
+            return;
+        }
+        CFErrorRef error = NULL;
+        void* taskSelf = SecTaskCreateFromSelf(NULL);
+        CFTypeRef value = SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.security.application-groups"), &error);
+        CFRelease(taskSelf);
+        
+        if(!value) {
+            return;
+        }
+        NSArray* appGroups = (__bridge NSArray *)value;
+        if(appGroups.count > 0) {
+            appGroupID = [appGroups firstObject];
+        }
     });
     return appGroupID;
 }
@@ -64,47 +119,53 @@ extern NSBundle *lcMainBundle;
 }
 
 + (NSString *)certificatePassword {
-    if([NSUserDefaults.standardUserDefaults boolForKey:@"LCCertificateImported"]) {
-        NSString* ans = [NSUserDefaults.standardUserDefaults objectForKey:@"LCCertificatePassword"];
-        return ans;
-    } else {
-        // password of cert retrieved from the store tweak is always @"". We just keep this function so we can check if certificate presents without changing codes.
-        return [[[NSUserDefaults alloc] initWithSuiteName:[self appGroupID]] objectForKey:@"LCCertificatePassword"];
-    }
+    NSUserDefaults* nud = NSUserDefaults.lcSharedDefaults ?: NSUserDefaults.standardUserDefaults;
+    return [nud objectForKey:@"LCCertificatePassword"];
 }
 
-+ (BOOL)launchToGuestApp {
-    NSString *urlScheme;
-    NSString *tsPath = [NSString stringWithFormat:@"%@/../_TrollStore", NSBundle.mainBundle.bundlePath];
-    UIApplication *application = [NSClassFromString(@"UIApplication") sharedApplication];
++ (BOOL)launchToGuestAppWithClassicMode:(NSUInteger)classicMode {
+    void (^completionHandler)(BOOL) = ^(BOOL success) {
+        // syscall(SYS_ptrace, PT_DENY_ATTACH, 0, 0, 0);
+        __asm__ __volatile__ (
+                              "mov x0, #31\n"
+                              "mov x16, #26\n"
+                              "svc #0x80"
+                              );
+        raise(SIGKILL);
+    };
     
-    int tries = 1;
-    if (!access(tsPath.UTF8String, F_OK)) {
-        urlScheme = @"apple-magnifier://enable-jit?bundle-id=%@";
-    } else if (self.certificatePassword) {
-        tries = 2;
-        urlScheme = [NSString stringWithFormat:@"%@://livecontainer-relaunch", lcAppUrlScheme];
-    } else if ([application canOpenURL:[NSURL URLWithString:@"sidestore://"]]) {
-        urlScheme = @"sidestore://sidejit-enable?bid=%@";
-    } else {
-        tries = 2;
-        urlScheme = [NSString stringWithFormat:@"%@://livecontainer-relaunch", lcAppUrlScheme];
-    }
-    NSURL *launchURL = [NSURL URLWithString:[NSString stringWithFormat:urlScheme, NSBundle.mainBundle.bundleIdentifier]];
-
-    if ([application canOpenURL:launchURL]) {
-        //[UIApplication.sharedApplication suspend];
-        for (int i = 0; i < tries; i++) {
-        [application openURL:launchURL options:@{} completionHandler:^(BOOL b) {
-            exit(0);
-        }];
+    if (!self.certificatePassword) {
+        NSString *urlScheme = nil;
+        NSString *tsPath = [NSString stringWithFormat:@"%@/../_TrollStore", NSBundle.mainBundle.bundlePath];
+        if (!access(tsPath.UTF8String, F_OK)) {
+            urlScheme = @"apple-magnifier://enable-jit?bundle-id=%@";
         }
-        return YES;
-    } else {
-        // none of the ways work somehow (e.g. LC itself was hidden), we just exit and wait for user to manually launch it
-        exit(0);
+        
+        if(urlScheme) {
+            NSURL *launchURL = [NSURL URLWithString:[NSString stringWithFormat:urlScheme, NSBundle.mainBundle.bundleIdentifier]];
+            UIApplication *application = [NSClassFromString(@"UIApplication") sharedApplication];
+            [application openURL:launchURL options:@{} completionHandler:completionHandler];
+            return YES;
+        }
     }
-    return NO;
+
+    int tries = 2;
+    _LSOpenConfiguration *configuration = [[PrivClass(_LSOpenConfiguration) alloc] init];
+    if(classicMode) {
+        NSMutableDictionary* dict = [NSMutableDictionary new];
+        dict[FBSOpenApplicationOptionKeyActivateAsClassic] = @(classicMode);
+        configuration.frontBoardOptions = dict;
+    }
+    LSApplicationWorkspace* workspace = [PrivClass(LSApplicationWorkspace) defaultWorkspace];
+    
+    for (int i = 0; i < tries; i++) {
+        [workspace openApplicationWithBundleIdentifier:NSUserDefaults.lcMainBundle.bundleIdentifier
+                                         configuration:configuration
+                                     completionHandler:^(BOOL success, NSError* error) {
+            completionHandler(success);
+        }];
+    }
+    return YES;
 }
 
 + (BOOL)launchToGuestAppWithURL:(NSURL *)url {
@@ -132,7 +193,14 @@ extern NSBundle *lcMainBundle;
         // Attempt to restart LiveContainer with the selected guest app
         [lcUserDefaults setObject:launchBundleId forKey:@"selected"];
         [lcUserDefaults setObject:containerFolderName forKey:@"selectedContainer"];
-        return [self launchToGuestApp];
+        bool isSharedApp = false;
+        NSBundle *appBundle = [self findBundleWithBundleId:launchBundleId isSharedAppOut:&isSharedApp];
+        NSDictionary *appInfo = [NSDictionary dictionaryWithContentsOfFile:
+            [appBundle.bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"]];
+        NSUInteger classicMode = [appInfo[@"classicMode"] boolValue]
+            ? [appInfo[@"LCClassicModeCache"][@"defaultClassicMode"] unsignedIntegerValue]
+            : 0;
+        return [self launchToGuestAppWithClassicMode:classicMode];
     }
     
     return NO;
@@ -140,16 +208,6 @@ extern NSBundle *lcMainBundle;
 
 + (void)setWebPageUrlForNextLaunch:(NSString*) urlString {
     [lcUserDefaults setObject:urlString forKey:@"webPageToOpen"];
-}
-
-+ (NSURL*)appLockPath {
-    static dispatch_once_t once;
-    static NSURL *infoPath;
-    
-    dispatch_once(&once, ^{
-        infoPath = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"LiveContainer/appLock.plist"];
-    });
-    return infoPath;
 }
 
 + (NSURL*)containerLockPath {
@@ -162,23 +220,26 @@ extern NSBundle *lcMainBundle;
     return infoPath;
 }
 
-+ (NSString*)getAppRunningLCSchemeWithBundleId:(NSString*)bundleId {
-    NSURL* infoPath = [self appLockPath];
++ (BOOL)isLCSchemeInUse:(NSString*)lc {
+    NSURL* infoPath = [self containerLockPath];
     NSMutableDictionary *info = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath.path];
     if (!info) {
-        return nil;
+        return NO;
     }
     
-    for (NSString* key in info) {
-        if([bundleId isEqualToString:info[key]]) {
-            if([key isEqualToString:lcAppUrlScheme]) {
-                return nil;
-            }
-            return key;
-        }
+    NSNumber* num57 = info[lc];
+    if(![num57 isKindOfClass:NSNumber.class]) {
+        return NO;
     }
     
-    return nil;
+    uint64_t val57 = [num57 longLongValue];
+    audit_token_t token;
+    token.val[5] = val57 >> 32;
+    token.val[7] = val57 & 0xffffffff;
+    
+    errno = 0;
+    csops_audittoken(token.val[5], 0, NULL, 0, &token);
+    return errno != ESRCH;
 }
 
 + (NSString*)getContainerUsingLCSchemeWithFolderName:(NSString*)folderName {
@@ -188,76 +249,51 @@ extern NSBundle *lcMainBundle;
         return nil;
     }
     
-    for (NSString* key in info) {
-        if([folderName isEqualToString:info[key]]) {
-            if([key isEqualToString:lcAppUrlScheme]) {
-                return nil;
-            }
-            return key;
+    NSDictionary* appUsageInfo = info[folderName];
+    if (!appUsageInfo) {
+        return nil;
+    }
+    uint64_t val57 = [appUsageInfo[@"auditToken57"] longLongValue];
+    audit_token_t token;
+    token.val[5] = val57 >> 32;
+    token.val[7] = val57 & 0xffffffff;
+    
+    errno = 0;
+    csops_audittoken(token.val[5], 0, NULL, 0, &token);
+    return errno==ESRCH ? nil : appUsageInfo[@"runningLC"];
+}
+
+// lc can be something like livecontainer or livecontainer2.liveprocess, such that one LC can jump to another LC hosting the multitask app when user presses run while it's running
++ (void)setContainerUsingByLC:(NSString*)lc folderName:(NSString*)folderName auditToken:(uint64_t)val57 {
+    NSURL* infoPath = [self containerLockPath];
+    
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath.path];
+    if (!info) {
+        info = [NSMutableDictionary new];
+    }
+    
+    if(val57 == 0) {
+        audit_token_t token;
+        mach_msg_type_number_t size = TASK_AUDIT_TOKEN_COUNT;
+        
+        kern_return_t kr = task_info(mach_task_self(), TASK_AUDIT_TOKEN, (task_info_t)&token, &size);
+        if (kr != KERN_SUCCESS) {
+            NSLog(@"Error getting task audit_token");
         }
+        val57 = token.val[7] | ((uint64_t)token.val[5] << 32);
     }
+    info[folderName] = @{
+        @"runningLC": lc,
+        @"auditToken57": @(val57)
+    };
     
-    return nil;
-}
+    info[lc] = @(val57);
 
-// if you pass null then remove this lc from appLock
-+ (void)setAppRunningByThisLC:(NSString*)bundleId {
-    NSURL* infoPath = [self appLockPath];
-    
-    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath.path];
-    if (!info) {
-        info = [NSMutableDictionary new];
-    }
-    if(bundleId == nil) {
-        [info removeObjectForKey:lcAppUrlScheme];
-    } else {
-        info[lcAppUrlScheme] = bundleId;
-    }
-    [info writeToFile:infoPath.path atomically:YES];
-
-}
-
-+ (void)setContainerUsingByThisLC:(NSString*)folderName {
-    NSURL* infoPath = [self containerLockPath];
-    
-    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath.path];
-    if (!info) {
-        info = [NSMutableDictionary new];
-    }
-    if(folderName == nil) {
-        [info removeObjectForKey:lcAppUrlScheme];
-    } else {
-        info[lcAppUrlScheme] = folderName;
-    }
-    [info writeToFile:infoPath.path atomically:YES];
-
-}
-
-+ (void)removeAppRunningByLC:(NSString*)LCScheme {
-    NSURL* infoPath = [self appLockPath];
-    
-    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath.path];
-    if (!info) {
-        return;
-    }
-    [info removeObjectForKey:LCScheme];
-    [info writeToFile:infoPath.path atomically:YES];
-
-}
-
-+ (void)removeContainerUsingByLC:(NSString*)LCScheme {
-    NSURL* infoPath = [self containerLockPath];
-    
-    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath.path];
-    if (!info) {
-        return;
-    }
-    [info removeObjectForKey:LCScheme];
-    [info writeToFile:infoPath.path atomically:YES];
-
+    [info writeBinToFile:infoPath.path atomically:YES];
 }
 
 // move app data to private folder to prevent 0xdead10cc https://forums.developer.apple.com/forums/thread/126438
+// This method is here for backward compatability, 0xdead10cc is already resolved.
 + (void)moveSharedAppFolderBack {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *libraryPathUrl = [fm URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask]
@@ -269,7 +305,7 @@ extern NSBundle *lcMainBundle;
     NSError *error;
     NSString *sharedAppDataFolderPath = [libraryPathUrl.path stringByAppendingPathComponent:@"SharedDocuments"];
     if(![fm fileExistsAtPath:sharedAppDataFolderPath]){
-        [fm createDirectoryAtPath:sharedAppDataFolderPath withIntermediateDirectories:YES attributes:@{} error:&error];
+        return;
     }
     // move all apps in shared folder back
     NSArray<NSString *> * sharedDataFoldersToMove = [fm contentsOfDirectoryAtPath:sharedAppDataFolderPath error:&error];
@@ -300,23 +336,35 @@ extern NSBundle *lcMainBundle;
     
 }
 
-+ (NSBundle*)findBundleWithBundleId:(NSString*)bundleId {
++ (NSBundle*)findBundleWithBundleId:(NSString*)bundleId isSharedAppOut:(bool*)isSharedAppOut {
     NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
     
     NSURL *appGroupFolder = nil;
     
     NSString *bundlePath = [NSString stringWithFormat:@"%@/Applications/%@", docPath, bundleId];
-    NSBundle *appBundle = [[NSBundle alloc] initWithPath:bundlePath];
+    NSBundle *appBundle;
+    if([NSFileManager.defaultManager fileExistsAtPath:bundlePath]) {
+        appBundle = [[NSBundle alloc] initWithPath:bundlePath];
+    }
+
     // not found locally, let's look for the app in shared folder
     if (!appBundle) {
         appGroupFolder = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"LiveContainer"];
         
         bundlePath = [NSString stringWithFormat:@"%@/Applications/%@", appGroupFolder.path, bundleId];
-        appBundle = [[NSBundle alloc] initWithPath:bundlePath];
+        if([NSFileManager.defaultManager fileExistsAtPath:bundlePath]) {
+            appBundle = [[NSBundle alloc] initWithPath:bundlePath];
+        }
+        if(appBundle) {
+            *isSharedAppOut = true;
+        }
+    } else {
+        *isSharedAppOut = false;
     }
     return appBundle;
 }
 
+// This method is here for backward compatability, preferences is direcrly saved to app's preference folder.
 + (void)dumpPreferenceToPath:(NSString*)plistLocationTo dataUUID:(NSString*)dataUUID {
     NSFileManager* fm = [[NSFileManager alloc] init];
     NSError* error1;
@@ -349,4 +397,38 @@ extern NSBundle *lcMainBundle;
     return infoDict[@"LCDataUUID"];
 }
 
++ (NSArray<NSString*>*)lcUnorderedUrlSchemes {
+    NSArray<NSString *> *defaultSchemes = @[@"livecontainer", @"livecontainer2", @"livecontainer3"];
+    return defaultSchemes;
+}
+
++ (NSArray<NSString*>*)lcUrlSchemes {
+    NSArray<NSString *> *defaultSchemes = [self lcUnorderedUrlSchemes];
+    NSSet<NSString *> *allowedSchemes = [NSSet setWithArray:defaultSchemes];
+    NSMutableArray<NSString *> *result = [NSMutableArray array];
+
+    id savedValue = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCMultiLaunchPriority"];
+    if([savedValue isKindOfClass:NSArray.class]) {
+        for(id value in (NSArray *)savedValue) {
+            if(![value isKindOfClass:NSString.class]) {
+                continue;
+            }
+
+            NSString *scheme = [(NSString *)value lowercaseString];
+            if(![allowedSchemes containsObject:scheme] || [result containsObject:scheme]) {
+                continue;
+            }
+
+            [result addObject:scheme];
+        }
+    }
+
+    for(NSString *scheme in defaultSchemes) {
+        if(![result containsObject:scheme]) {
+            [result addObject:scheme];
+        }
+    }
+
+    return result;
+}
 @end

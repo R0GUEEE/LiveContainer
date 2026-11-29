@@ -1,113 +1,136 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 #include <objc/runtime.h>
-#include "utils.h"
+#import "../LiveContainer/utils.h"
+#import "../litehook/src/litehook.h"
 
-static NSString *loadTweakAtURL(NSURL *url) {
-    NSString *tweakPath = url.path;
-    NSString *tweak = tweakPath.lastPathComponent;
-    if (![tweakPath hasSuffix:@".dylib"] && ![tweakPath hasSuffix:@".framework"]) {
-        return nil;
-    }
-    if ([tweakPath hasSuffix:@".framework"]) {
-        NSURL* infoPlistURL = [url URLByAppendingPathComponent:@"Info.plist"];
-        NSDictionary* infoDict = [NSDictionary dictionaryWithContentsOfURL:infoPlistURL];
-        NSString* binary = infoDict[@"CFBundleExecutable"];
-        if(!binary || ![binary isKindOfClass:NSString.class]) {
-            return [NSString stringWithFormat:@"Unable to load %@: Unable to read Info.Plist", tweak];
-        }
-        tweakPath = [[url URLByAppendingPathComponent:binary] path];
-    }
-    
-    void *handle = dlopen(tweakPath.UTF8String, RTLD_LAZY | RTLD_GLOBAL);
-    const char *error = dlerror();
-    if (handle) {
-        NSLog(@"Loaded tweak %@", tweak);
-        return nil;
-    } else if (error) {
-        NSLog(@"Error: %s", error);
-        return @(error);
-    } else {
-        NSLog(@"Error: dlopen(%@): Unknown error because dlerror() returns NULL", tweak);
-        return [NSString stringWithFormat:@"dlopen(%@): unknown error, handle is NULL", tweakPath];
-    }
-}
+/*
+ * Guest-side livehook.
+ *
+ * The TweakLoader target in LiveContainer.xcodeproj is a dynamic library built
+ * from C sources (main.c, litehook.c, utils.m) — the livehook variant from
+ * LiveContainer's CydiaSubstrate replacement, not the newer Objective-C
+ * tweak-injection dylib. Every symbol used here is declared by the sources the
+ * target actually compiles (litehook + utils.m only — no Swift-side API), so it
+ * links without anything outside this target.
+ */
 
-static void showDlerrAlert(NSString *error) {
-    UIWindow *window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Failed to load tweaks" message:error preferredStyle:UIAlertControllerStyleAlert];
-    UIAlertAction* okAction = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction * action) {
-        window.windowScene = nil;
-    }];
-    [alert addAction:okAction];
-    UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleCancel handler:^(UIAlertAction * action) {
-        UIPasteboard.generalPasteboard.string = error;
-        window.windowScene = nil;
-    }];
-    [alert addAction:cancelAction];
-    window.rootViewController = [UIViewController new];
-    window.windowLevel = 1000;
-    window.windowScene = (id)UIApplication.sharedApplication.connectedScenes.anyObject;
-    [window makeKeyAndVisible];
-    [window.rootViewController presentViewController:alert animated:YES completion:nil];
-    objc_setAssociatedObject(alert, @"window", window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
- __attribute__((constructor))
-static void TweakLoaderConstructor() {
-    const char *tweakFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
-    NSString *globalTweakFolder = @(tweakFolderC);
-    unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
-    
-    if([NSUserDefaults.guestAppInfo[@"dontInjectTweakLoader"] boolValue]) {
-        // don't load any tweak since tweakloader is loaded after all initializers
-        NSLog(@"Skip loading tweaks");
+static void LCPresentError(NSString *text) {
+    NSLog(@"[TweakLoader] %@", text);
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@"LCShowTweakLoaderErrors"]) {
         return;
     }
-    
-    NSMutableArray *errors = [NSMutableArray new];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"TweakLoader"
+                                                                       message:text
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        UIWindow *window = UIApplication.sharedApplication.windows.firstObject;
+        [window.rootViewController presentViewController:alert animated:YES completion:nil];
+    });
+}
 
-    // Load CydiaSubstrate
-    dlopen("@loader_path/CydiaSubstrate.framework/CydiaSubstrate", RTLD_LAZY | RTLD_GLOBAL);
-    const char *substrateError = dlerror();
-    if (substrateError) {
-        [errors addObject:@(substrateError)];
-    }
-
-    // Load global tweaks
-    NSLog(@"Loading tweaks from the global folder");
-    NSArray<NSURL *> *globalTweaks = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:globalTweakFolder]
-    includingPropertiesForKeys:@[] options:0 error:nil];
-    for (NSURL *fileURL in globalTweaks) {
-        NSString *error = loadTweakAtURL(fileURL);
-        if (error) {
-            [errors addObject:error];
+static void LCLoadCydiaSubstrate(NSString *bundlePath, NSMutableArray *errors) {
+    char substratePath[PATH_MAX];
+    snprintf(substratePath, sizeof(substratePath), "%s/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
+             bundlePath.fileSystemRepresentation);
+    if (dlopen(substratePath, RTLD_LAZY | RTLD_GLOBAL) == NULL) {
+        const char *err = dlerror();
+        if (err) {
+            [errors addObject:@(err)];
         }
     }
+}
 
-    // Load selected tweak folder, recursively
-    NSString *tweakFolderName = NSUserDefaults.guestAppInfo[@"LCTweakFolder"];
-    if (tweakFolderName.length > 0) {
-        NSLog(@"Loading tweaks from the selected folder");
-        NSString *tweakFolder = [globalTweakFolder stringByAppendingPathComponent:tweakFolderName];
-        NSURL *tweakFolderURL = [NSURL fileURLWithPath:tweakFolder];
-        NSDirectoryEnumerator *directoryEnumerator = [NSFileManager.defaultManager enumeratorAtURL:tweakFolderURL includingPropertiesForKeys:@[] options:0 errorHandler:^BOOL(NSURL *url, NSError *error) {
-            NSLog(@"Error while enumerating tweak directory: %@", error);
-            return YES;
-        }];
-        for (NSURL *fileURL in directoryEnumerator) {
-            NSString *error = loadTweakAtURL(fileURL);
-            if (error) {
-                [errors addObject:error];
+static void LCLoadTweaksInFolder(NSString *folder, NSMutableArray *errors) {
+    BOOL isDir = NO;
+    if (![NSFileManager.defaultManager fileExistsAtPath:folder isDirectory:&isDir] || !isDir) {
+        return;
+    }
+
+    NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil];
+    NSArray<NSString *> *disabled = [NSUserDefaults.guestAppInfo[@"disabledItems"] isKindOfClass:NSArray.class]
+        ? NSUserDefaults.guestAppInfo[@"disabledItems"]
+        : @[];
+
+    for (NSString *entry in entries) {
+        NSString *path = [folder stringByAppendingPathComponent:entry];
+        NSString *fileType = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileType];
+        BOOL entryIsDir = [fileType isEqual:NSFileTypeDirectory];
+
+        BOOL isDylib = [path hasSuffix:@".dylib"];
+        BOOL isFramework = entryIsDir && [path hasSuffix:@".framework"];
+        if (!isDylib && !isFramework) {
+            if (entryIsDir) {
+                LCLoadTweaksInFolder(path, errors);
             }
+            continue;
+        }
+
+        if ([disabled containsObject:entry]) {
+            NSLog(@"[TweakLoader] skipped disabled tweak %@", entry);
+            continue;
+        }
+
+        NSString *binaryPath = path;
+        if (isFramework) {
+            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Info.plist"]];
+            NSString *executable = info[@"CFBundleExecutable"];
+            if (![executable isKindOfClass:NSString.class] || executable.length == 0) {
+                [errors addObject:[NSString stringWithFormat:@"Unable to load %@: missing CFBundleExecutable", entry]];
+                continue;
+            }
+            binaryPath = [path stringByAppendingPathComponent:executable];
+        }
+
+        if (dlopen(binaryPath.fileSystemRepresentation, RTLD_LAZY | RTLD_GLOBAL) == NULL) {
+            const char *err = dlerror();
+            [errors addObject:err ? @(err) : [NSString stringWithFormat:@"dlopen(%@): unknown error", binaryPath]];
+        } else {
+            NSLog(@"[TweakLoader] loaded %@", entry);
         }
     }
+}
 
-    if (errors.count > 0) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            NSString *error = [errors componentsJoinedByString:@"\n"];
-            showDlerrAlert(error);
-        });
+__attribute__((constructor))
+static void TweakLoaderInit(void) {
+    @autoreleasepool {
+        const char *globalFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
+        const char *globalPathC = getenv("LC_GLOBAL_TWEAKS_PATH");
+        const char *containerPathC = getenv("LC_CONTAINER_TWEAK_PATH");
+        const char *folderNameC = getenv("LC_TWEAK_FOLDER_NAME");
+
+        NSString *globalFolder = globalFolderC ? @(globalFolderC) : nil;
+        NSString *globalPath = globalPathC ? @(globalPathC) : globalFolder;
+        NSString *containerPath = containerPathC ? @(containerPathC) : nil;
+        NSString *folderName = folderNameC ? @(folderNameC) : nil;
+
+        unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
+        unsetenv("LC_GLOBAL_TWEAKS_PATH");
+        unsetenv("LC_CONTAINER_TWEAK_PATH");
+        unsetenv("LC_TWEAK_FOLDER_NAME");
+
+        if ([NSUserDefaults.guestAppInfo[@"dontInjectTweakLoader"] boolValue]) {
+            NSLog(@"[TweakLoader] injection disabled for this app");
+            return;
+        }
+        if (globalFolder.length == 0) {
+            return;
+        }
+
+        NSMutableArray<NSString *> *errors = [NSMutableArray array];
+        LCLoadCydiaSubstrate(NSUserDefaults.lcMainBundle.bundlePath, errors);
+        LCLoadTweaksInFolder(globalPath ?: globalFolder, errors);
+        if (folderName.length > 0) {
+            NSString *selected = containerPath ?: [globalFolder stringByAppendingPathComponent:folderName];
+            LCLoadTweaksInFolder(selected, errors);
+        }
+
+        if (errors.count > 0) {
+            LCPresentError([errors componentsJoinedByString:@"\n"]);
+        }
     }
 }

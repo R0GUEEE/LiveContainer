@@ -8,14 +8,20 @@
 #import <Security/Security.h>
 #import "utils.h"
 #import <CommonCrypto/CommonDigest.h>
-#import "../../fishhook/fishhook.h"
+#import "../../litehook/src/litehook.h"
+#import "LCSharedUtils.h"
 
 extern void* (*msHookFunction)(void *symbol, void *hook, void **old);
-OSStatus (*orig_SecItemAdd)(CFDictionaryRef attributes, CFTypeRef *result);
-OSStatus (*orig_SecItemCopyMatching)(CFDictionaryRef query, CFTypeRef *result);
-OSStatus (*orig_SecItemUpdate)(CFDictionaryRef query, CFDictionaryRef attributesToUpdate);
-OSStatus (*orig_SecItemDelete)(CFDictionaryRef query);
-
+OSStatus (*orig_SecItemAdd)(CFDictionaryRef attributes, CFTypeRef *result) = SecItemAdd;
+OSStatus (*orig_SecItemCopyMatching)(CFDictionaryRef query, CFTypeRef *result) = SecItemCopyMatching;
+OSStatus (*orig_SecItemUpdate)(CFDictionaryRef query, CFDictionaryRef attributesToUpdate) = SecItemUpdate;
+OSStatus (*orig_SecItemDelete)(CFDictionaryRef query) = SecItemDelete;
+SecKeyRef (*orig_SecKeyCreateRandomKey)(CFDictionaryRef parameters, CFErrorRef *error) = SecKeyCreateRandomKey;
+SecKeyRef (*orig_SecKeyCreateWithData)(CFDataRef keyData, CFDictionaryRef parameters, CFErrorRef *error) = SecKeyCreateWithData;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+OSStatus (*orig_SecKeyGeneratePair)(CFDictionaryRef query, SecKeyRef *publicKey, SecKeyRef *privateKey) = SecKeyGeneratePair;
+#pragma clang diagnostic pop
 NSString* accessGroup = nil;
 NSString* containerId = nil;
 
@@ -66,24 +72,55 @@ OSStatus new_SecItemDelete(CFDictionaryRef query){
     queryCopy[(__bridge id)kSecAttrAccessGroup] = accessGroup;
     OSStatus status = orig_SecItemDelete((__bridge CFDictionaryRef)queryCopy);
     if(status == errSecParam) {
-        return new_SecItemDelete(query);
+        return orig_SecItemDelete(query);
     }
     
     return status;
 }
 
-void SecItemGuestHooksInit()  {
+SecKeyRef new_SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error) {
+    NSMutableDictionary *paramsCopy = ((__bridge NSDictionary *)parameters).mutableCopy;
+    paramsCopy[(__bridge id)kSecAttrAccessGroup] = accessGroup;
+    SecKeyRef key = orig_SecKeyCreateRandomKey((__bridge CFDictionaryRef)paramsCopy, error);
+    if(!key && error && *error) {
+        CFRelease(*error);
+        *error = NULL;
+        key = orig_SecKeyCreateRandomKey(parameters, error);
+    }
+    
+    return key;
+}
+
+SecKeyRef new_SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef parameters, CFErrorRef *error) {
+    NSMutableDictionary *paramsCopy = ((__bridge NSDictionary *)parameters).mutableCopy;
+    paramsCopy[(__bridge id)kSecAttrAccessGroup] = accessGroup;
+    SecKeyRef key = orig_SecKeyCreateWithData(keyData, (__bridge CFDictionaryRef)paramsCopy, error);
+    if(!key && error && *error) {
+        CFRelease(*error);
+        *error = NULL;
+        key = orig_SecKeyCreateWithData(keyData, parameters, error);
+    }
+    
+    return key;
+}
+
+OSStatus new_SecKeyGeneratePair(CFDictionaryRef parameters, SecKeyRef *publicKey, SecKeyRef *privateKey) {
+    NSMutableDictionary *queryCopy = ((__bridge NSDictionary *)parameters).mutableCopy;
+    queryCopy[(__bridge id)kSecAttrAccessGroup] = accessGroup;
+    OSStatus status = orig_SecKeyGeneratePair((__bridge CFDictionaryRef)queryCopy, publicKey, privateKey);
+    if(status == errSecParam) {
+        return orig_SecKeyGeneratePair(parameters, publicKey, privateKey);
+    }
+    
+    return status;
+}
+
+void SecItemGuestHooksInit(void)  {
 
     containerId = [NSString stringWithUTF8String:getenv("HOME")].lastPathComponent;
-    NSString* containerInfoPath = [[NSString stringWithUTF8String:getenv("HOME")] stringByAppendingPathComponent:@"LCContainerInfo.plist"];
-    NSDictionary* infoDict = [NSDictionary dictionaryWithContentsOfFile:containerInfoPath];
+    NSDictionary* infoDict = [NSUserDefaults guestContainerInfo];
     int keychainGroupId = [infoDict[@"keychainGroupId"] intValue];
-    NSString* groupId;
-    if([NSUserDefaults.lcUserDefaults stringForKey:@"LCCertificateTeamId"]) {
-        groupId = [NSUserDefaults.lcUserDefaults stringForKey:@"LCCertificateTeamId"];
-    } else {
-        groupId = [[NSUserDefaults.lcMainBundle.bundleIdentifier componentsSeparatedByString:@"."] lastObject];
-    }
+    NSString* groupId = [LCSharedUtils teamIdentifier];
     if(keychainGroupId == 0) {
         accessGroup = [NSString stringWithFormat:@"%@.com.kdt.livecontainer.shared", groupId];
     } else {
@@ -105,11 +142,11 @@ void SecItemGuestHooksInit()  {
         return;
     }
     
-    struct rebinding rebindings[] = (struct rebinding[]){
-         {"SecItemAdd", (void *)new_SecItemAdd, (void **)&orig_SecItemAdd},
-         {"SecItemCopyMatching", (void *)new_SecItemCopyMatching, (void **)&orig_SecItemCopyMatching},
-         {"SecItemUpdate", (void *)new_SecItemUpdate, (void **)&orig_SecItemUpdate},
-         {"SecItemDelete", (void *)new_SecItemDelete, (void **)&orig_SecItemDelete}
-     };
-     rebind_symbols(rebindings, sizeof(rebindings)/sizeof(struct rebinding));
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecItemAdd, new_SecItemAdd, nil);
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecItemCopyMatching, new_SecItemCopyMatching, nil);
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecItemUpdate, new_SecItemUpdate, nil);
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecItemDelete, new_SecItemDelete, nil);
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecKeyCreateRandomKey, new_SecKeyCreateRandomKey, nil);
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecKeyCreateWithData, new_SecKeyCreateWithData, nil);
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecKeyGeneratePair, new_SecKeyGeneratePair, nil);
 }
