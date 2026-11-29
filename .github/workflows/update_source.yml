@@ -8,12 +8,18 @@ on:
   workflow_run:
     workflows: ["Xcode - Build"]
     types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   update-source:
     runs-on: ubuntu-latest
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # Any pushed commit fires the trigger, including these commits; path rules
+    # cannot tell "a commit that will build an IPA" from doc edits, so the run is
+    # cheap, commits only on a real diff, and covers both source files.
+    if: |
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
 
     permissions:
       contents: write
