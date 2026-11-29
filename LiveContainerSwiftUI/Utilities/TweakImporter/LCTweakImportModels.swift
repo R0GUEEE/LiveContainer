@@ -185,7 +185,8 @@ final class LCTweakInspectionSession: Identifiable, @unchecked Sendable {
     let containsIPAHarvest: Bool
     let requiresReview: Bool
 
-    private let cleanupLock = OSAllocatedUnfairLock(initialState: false)
+    private let cleanupLock = NSLock()
+    private var cleanupFlag = false
 
     init(
         stagingRootURL: URL,
@@ -218,13 +219,13 @@ final class LCTweakInspectionSession: Identifiable, @unchecked Sendable {
     }
 
     func cleanup() {
-        let shouldClean = cleanupLock.withLock { alreadyCleaned -> Bool in
-            if alreadyCleaned {
-                return false
-            }
-            alreadyCleaned = true
-            return true
-        }
+        let shouldClean: Bool = {
+            cleanupLock.lock()
+            defer { cleanupLock.unlock() }
+            let alreadyCleaned = cleanupFlag
+            cleanupFlag = true
+            return !alreadyCleaned
+        }()
         guard shouldClean else { return }
         try? FileManager.default.removeItem(at: stagingRootURL)
     }

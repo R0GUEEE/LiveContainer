@@ -866,7 +866,7 @@ private struct LCTweakBinarySummaryView: View {
                 out.append((slice.architectureName, slice.is64Bit ? "64-bit" : "32-bit"))
             }
             let context = try LCMachOParser.parseSliceContext(at: executableURL)
-            let header = context.header
+            let header = context.overview.header
             out.append(("CPU", header.architectureName))
             out.append(("Type", header.fileTypeName))
             out.append(("Load commands", "\(header.numberOfCommands)"))

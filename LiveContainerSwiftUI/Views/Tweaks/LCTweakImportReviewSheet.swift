@@ -133,7 +133,7 @@ struct LCTweakImportReviewSheet: View {
                         Task { await performInstall() }
                     }
                     .disabled(isInstalling || selectedIDs.isEmpty)
-                    .fontWeight(.semibold)
+                    .font(.body.weight(.semibold))
                 }
             }
             .overlay {

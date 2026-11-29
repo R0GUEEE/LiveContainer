@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import MachO
 
 enum LCTweakInstallService {
     nonisolated static let tweaksNotificationName = Notification.Name("LC.TweakManagementDidChange")
