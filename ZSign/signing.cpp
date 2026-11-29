@@ -762,7 +762,6 @@ bool ZSign::SlotGetCodeSlotsData(uint8_t* pSlotBase, uint8_t*& pCodeSlots, uint3
 
 bool ZSign::GetCodeSignatureExistsCodeSlotsData(uint8_t* pCSBase,
 	uint32_t uCSLength,
-	uint32_t uCSLength,
 	uint8_t*& pCodeSlots1Data,
 	uint32_t& uCodeSlots1DataLength,
 	uint8_t*& pCodeSlots256Data,
