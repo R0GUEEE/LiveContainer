@@ -6,6 +6,10 @@ import os
 from datetime import datetime
 
 def prepare_description(text):
+    if not text:
+        # Nightly releases created through nightly-release can carry no body;
+        # a missing one is an empty description, not a crash.
+        return ""
     text = re.sub('<[^<]+?>', '', text) # Remove HTML tags
     text = re.sub(r'#{1,6}\s?', '', text) # Remove markdown header tags
     text = re.sub(r'\*{2}', '', text) # Remove all occurrences of two consecutive asterisks
