@@ -273,14 +273,18 @@ private struct LCManagedTweakFolderView: View {
         )) { item in
             ActivityViewController(activityItems: [item.url])
         }
-        .sheet(item: $inspectedTweakTarget) { target in
-            // The full Mach-O inspector is a separate feature branch; this keeps
-            // the row action useful on its own.
-            LCTweakBinarySummaryView(executableURL: target.executableURL, title: target.title)
-        }
-        .sheet(item: $browsedFolderTarget) { target in
-            LCTweakFolderBrowserView(folderURL: target.folderURL, title: target.title)
-        }
+        .background(inspectionSheets)
+    }
+
+    /// Split out of `body`: the full modifier chain defeats the type checker.
+    private var inspectionSheets: some View {
+        Color.clear
+            .sheet(item: $inspectedTweakTarget) { target in
+                LCTweakBinarySummaryView(executableURL: target.executableURL, title: target.title)
+            }
+            .sheet(item: $browsedFolderTarget) { target in
+                LCTweakFolderBrowserView(folderURL: target.folderURL, title: target.title)
+            }
     }
 
     @ViewBuilder
