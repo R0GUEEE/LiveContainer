@@ -64,10 +64,21 @@ jobs:
         git add .github/apps.json .github/apps_ss_lc.json .github/apps_nightly.json
         if git diff --cached --quiet; then
           echo "Source files already up to date."
-        else
-          git commit -m "Update AltStore source [skip ci]"
-          git push
+          exit 0
         fi
+        git commit -m "Update AltStore source [skip ci]"
+        # A build can publish a commit while this job runs; rebase onto it and
+        # retry rather than failing on a non-fast-forward push.
+        for attempt in 1 2 3 4 5; do
+          if git push; then
+            exit 0
+          fi
+          sleep 5
+          git fetch origin "${{ github.ref_name }}"
+          git rebase "origin/${{ github.ref_name }}" || git rebase --abort
+        done
+        echo "Could not push the updated source files."
+        exit 1
 
     - name: Update apps.json in Release 1.0
       uses: softprops/action-gh-release@v3
