@@ -7,16 +7,14 @@
 @import Foundation;
 @import ObjectiveC;
 
-#pragma clang diagnostic ignored "-Wundeclared-selector"
-
-static NSUUID* lcLegacyIdForVendorUUID = nil;
+NSUUID* idForVendorUUID = nil;
 
 NSUUID* getIDFV_hook(NSObject* cur) {
-    return lcLegacyIdForVendorUUID;
+    return idForVendorUUID;
 }
 
 void IDFVHookInit(NSUUID* uuid) {
-    lcLegacyIdForVendorUUID = uuid;
+    idForVendorUUID = uuid;
     Method getIDFVOrig = class_getInstanceMethod(objc_getClass("LSApplicationWorkspace"), @selector(deviceIdentifierForVendor));
     method_setImplementation(getIDFVOrig, (IMP)getIDFV_hook);
 }

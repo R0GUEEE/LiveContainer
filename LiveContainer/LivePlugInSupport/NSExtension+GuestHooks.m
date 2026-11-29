@@ -31,14 +31,12 @@ NSDictionary* prepareGuestPlugInConfig(NSBundle* guestBundle, NSError** errorOut
     }
     NSMutableArray *bookmarks = [NSMutableArray array];
     NSString *appGroupPath;
-    NSDictionary *guestContainerInfo = NSUserDefaults.guestContainerInfo;
-    if ([guestContainerInfo[@"strictTestMode"] boolValue] || [guestContainerInfo[@"isolateAppGroup"] boolValue]) {
+    if ([NSUserDefaults.guestContainerInfo[@"isolateAppGroup"] boolValue]) {
         appGroupPath = [guestExtensionsContainerURL.path stringByAppendingPathComponent:@"LCAppGroup"];
     } else if (NSUserDefaults.lcAppGroupPath.length) {
         appGroupPath = [NSUserDefaults.lcAppGroupPath stringByAppendingPathComponent:@"LiveContainer/Data/AppGroup"];
     } else {
-        NSString *lcHome = [LCSharedUtils cachedLcHomePath] ?: NSHomeDirectory();
-        appGroupPath = [lcHome stringByAppendingPathComponent:@"Documents/Data/AppGroup"];
+        appGroupPath = [@(getenv("LC_HOME_PATH")) stringByAppendingPathComponent:@"Documents/Data/AppGroup"];
     }
     if (!error) [fm createDirectoryAtPath:appGroupPath withIntermediateDirectories:YES attributes:nil error:&error];
     if (!error) {
@@ -63,7 +61,7 @@ NSDictionary* prepareGuestPlugInConfig(NSBundle* guestBundle, NSError** errorOut
             @"guestContainerInfo": NSUserDefaults.guestContainerInfo ?: @{},
             @"appGroupPath": NSUserDefaults.lcAppGroupPath ?: @"",
             @"parentContainerPath": guestExtensionsContainerURL.path,
-            @"lcHomePath": [LCSharedUtils cachedLcHomePath] ?: @"",
+            @"lcHomePath": @(getenv("LC_HOME_PATH")),
     };
 
     return envelope;

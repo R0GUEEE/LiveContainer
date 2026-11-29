@@ -6,9 +6,7 @@
 - (NSString *)lc_realpath {
     // stringByResolvingSymlinksInPath does not fully resolve symlink, and some apps will crash without /private prefix
     char result[PATH_MAX];
-    if (!self.fileSystemRepresentation || !realpath(self.fileSystemRepresentation, result)) {
-        return self;
-    }
+    realpath(self.fileSystemRepresentation, result);
     return [NSString stringWithUTF8String:result];
 }
 @end

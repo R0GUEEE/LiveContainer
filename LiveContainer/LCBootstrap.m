@@ -1,8 +1,6 @@
 #import "FoundationPrivate.h"
-#import "LCBackupPolicyManager.h"
 #import "LCMachOUtils.h"
 #import "LCSharedUtils.h"
-#import "LCDebugLog.h"
 #import "UIKitPrivate.h"
 #import "utils.h"
 
@@ -19,18 +17,12 @@
 #include "../litehook/src/litehook.h"
 #import "Tweaks/Tweaks.h"
 #include <mach-o/ldsyms.h>
-#import "Tweaks/DeviceSpoofing.h"
-#if __has_include(<ptrauth.h>)
-#include <ptrauth.h>
-#endif
 
 extern char **environ;
 static int (*appMain)(int, char**, char**);
-static NSURL *sActiveContainerBookmarkURL;
 NSUserDefaults *lcUserDefaults;
 NSUserDefaults *lcSharedDefaults;
 NSString *lcAppGroupPath;
-NSString* lcAppIdentityToken;
 NSString* lcAppUrlScheme;
 NSBundle* lcMainBundle;
 NSDictionary* guestAppInfo;
@@ -41,292 +33,6 @@ bool isLiveProcess = false;
 bool isSharedBundle = false;
 bool isSideStore = false;
 bool sideStoreExist = false;
-
-static BOOL LCDispatchUniversalLink(NSURL *url) {
-    if (!url) {
-        return NO;
-    }
-
-    NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:NSUserActivityTypeBrowsingWeb];
-    activity.webpageURL = url;
-
-    UIApplication *application = [NSClassFromString(@"UIApplication") sharedApplication];
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in application.connectedScenes) {
-            id<UISceneDelegate> sceneDelegate = scene.delegate;
-            if ([sceneDelegate respondsToSelector:@selector(scene:continueUserActivity:)]) {
-                [sceneDelegate scene:scene continueUserActivity:activity];
-                return YES;
-            }
-        }
-    }
-
-    id<UIApplicationDelegate> appDelegate = application.delegate;
-    if ([appDelegate respondsToSelector:@selector(application:continueUserActivity:restorationHandler:)]) {
-        return [appDelegate application:application continueUserActivity:activity restorationHandler:^(__unused NSArray<id<UIUserActivityRestoring>> *restorableObjects) {}];
-    }
-
-    if (@available(iOS 13.0, *)) {
-        [application requestSceneSessionActivation:nil userActivity:activity options:nil errorHandler:nil];
-        return YES;
-    }
-
-    return NO;
-}
-
-static void LCDispatchLaunchURL(NSString *launchUrl) {
-    NSURL *url = [NSURL URLWithString:launchUrl];
-    if (!url) {
-        return;
-    }
-
-    NSString *scheme = url.scheme.lowercaseString;
-    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
-        LCDispatchUniversalLink(url);
-        return;
-    }
-
-    [[NSClassFromString(@"UIApplication") sharedApplication] openURL:url options:@{} completionHandler:nil];
-}
-
-static NSString *originalGuestBundleId = nil;
-static NSString *liveContainerBundleId = nil;
-static BOOL useSelectiveBundleIdSpoofing = NO;
-
-static NSString *LCSpoofBuildForSystemVersion(NSString *version) {
-    static NSDictionary<NSString *, NSString *> *versionToBuild = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        versionToBuild = @{
-            @"26.0": @"23A341",
-            @"26.0.1": @"23A355",
-            @"26.1": @"23B85",
-            @"26.2": @"23C55",
-            @"26.2.1": @"23C71",
-            @"26.3": @"23D127",
-            @"18.6": @"22G86",
-            @"18.6.1": @"22G90",
-            @"18.6.2": @"22G100",
-        };
-    });
-    return versionToBuild[version];
-}
-
-static NSString *LCDefaultStorageCapacityForProfile(NSString *profile) {
-    static NSDictionary<NSString *, NSString *> *profileToCapacity = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        profileToCapacity = @{
-            @"iPhone 17 Pro Max": @"256",
-            @"iPhone 17 Pro": @"256",
-            @"iPhone 17": @"256",
-            @"iPhone 17 Air": @"256",
-            @"iPhone 16 Pro Max": @"256",
-            @"iPhone 16 Pro": @"128",
-            @"iPhone 16": @"128",
-            @"iPhone 16e": @"128",
-            @"iPhone 15 Pro Max": @"256",
-            @"iPhone 15 Pro": @"128",
-            @"iPhone 14 Pro Max": @"128",
-            @"iPhone 14 Pro": @"128",
-            @"iPhone 13 Pro Max": @"128",
-            @"iPhone 13 Pro": @"128",
-        };
-    });
-
-    NSString *resolvedProfile = [profile isKindOfClass:NSString.class] && profile.length > 0 ? profile : @"iPhone 17";
-    return profileToCapacity[resolvedProfile] ?: @"256";
-}
-
-static NSTimeInterval LCUptimeSecondsFromPreset(NSString *preset) {
-    NSString *value = [[preset ?: @"medium" lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([value isEqualToString:@"short"]) return 2 * 3600;      // midpoint of 1-4h
-    if ([value isEqualToString:@"medium"]) return 12 * 3600;    // midpoint of 4-24h
-    if ([value isEqualToString:@"long"]) return 48 * 3600;      // midpoint of 1-3d
-    if ([value isEqualToString:@"week"]) return 5 * 24 * 3600;  // midpoint of 3-7d
-    if ([value isEqualToString:@"month"]) return 30 * 24 * 3600;
-    if ([value isEqualToString:@"year"]) return 365 * 24 * 3600;
-
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"^\\s*([0-9]+)\\s*([a-z]+)\\s*$" options:NSRegularExpressionCaseInsensitive error:nil];
-    NSTextCheckingResult *match = [regex firstMatchInString:value options:0 range:NSMakeRange(0, value.length)];
-    if (match && match.numberOfRanges >= 3) {
-        NSString *countString = [value substringWithRange:[match rangeAtIndex:1]];
-        NSString *unit = [[value substringWithRange:[match rangeAtIndex:2]] lowercaseString];
-        NSInteger count = countString.integerValue;
-        if (count > 0) {
-            if ([unit isEqualToString:@"h"] || [unit isEqualToString:@"hr"] || [unit isEqualToString:@"hour"] || [unit isEqualToString:@"hours"]) return count * 3600.0;
-            if ([unit isEqualToString:@"d"] || [unit isEqualToString:@"day"] || [unit isEqualToString:@"days"]) return count * 24.0 * 3600.0;
-            if ([unit isEqualToString:@"w"] || [unit isEqualToString:@"wk"] || [unit isEqualToString:@"week"] || [unit isEqualToString:@"weeks"]) return count * 7.0 * 24.0 * 3600.0;
-            if ([unit isEqualToString:@"mo"] || [unit isEqualToString:@"month"] || [unit isEqualToString:@"months"]) return count * 30.0 * 24.0 * 3600.0;
-            if ([unit isEqualToString:@"y"] || [unit isEqualToString:@"yr"] || [unit isEqualToString:@"year"] || [unit isEqualToString:@"years"]) return count * 365.0 * 24.0 * 3600.0;
-        }
-    }
-
-    return 12 * 3600;
-}
-
-static NSSet<NSString *> *LCAddonScopedLegacyKeys(void) {
-    static NSSet<NSString *> *keys = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        keys = [NSSet setWithArray:@[
-            @"spoofGPS",
-            @"spoofLatitude",
-            @"spoofLongitude",
-            @"spoofAltitude",
-            @"spoofLocationName",
-            @"spoofCamera",
-            @"spoofCameraType",
-            @"spoofCameraImagePath",
-            @"spoofCameraVideoPath",
-            @"spoofCameraLoop",
-            @"spoofCameraUseVideoAudio",
-            @"spoofCameraMode",
-            @"spoofCameraTransformOrientation",
-            @"spoofCameraTransformScale",
-            @"spoofCameraTransformFlip",
-        ]];
-    });
-    return keys;
-}
-
-static BOOL LCIsContainerScopedAddonKey(NSString *key) {
-    if (![key isKindOfClass:NSString.class] || key.length == 0) {
-        return NO;
-    }
-    if ([key hasPrefix:@"deviceSpoof"] || [key hasPrefix:@"enableSpoof"]) {
-        return YES;
-    }
-    return [LCAddonScopedLegacyKeys() containsObject:key];
-}
-
-static NSDictionary *LCGuestAppInfoWithMergedAddonSettings(NSDictionary *appInfo,
-                                                            NSString *containerId,
-                                                            NSDictionary *containerInfo) {
-    if (![appInfo isKindOfClass:NSDictionary.class]) {
-        return appInfo;
-    }
-
-    NSMutableDictionary *merged = [appInfo mutableCopy];
-    if (!merged) {
-        return appInfo;
-    }
-
-    NSMutableDictionary *legacyScopedFallback = [NSMutableDictionary dictionary];
-    for (id keyObj in appInfo) {
-        if (![keyObj isKindOfClass:NSString.class]) {
-            continue;
-        }
-        NSString *key = (NSString *)keyObj;
-        if (!LCIsContainerScopedAddonKey(key)) {
-            continue;
-        }
-        id value = appInfo[key];
-        if (value != nil && ![value isKindOfClass:NSNull.class]) {
-            legacyScopedFallback[key] = value;
-        }
-    }
-
-    NSDictionary *containerSettings = nil;
-    id settingsByContainerObj = appInfo[@"LCAddonSettingsByContainer"];
-    if ([settingsByContainerObj isKindOfClass:NSDictionary.class] && containerId.length > 0) {
-        id settingsObj = ((NSDictionary *)settingsByContainerObj)[containerId];
-        if ([settingsObj isKindOfClass:NSDictionary.class]) {
-            containerSettings = settingsObj;
-        }
-    }
-
-    NSArray<NSString *> *existingKeys = [merged.allKeys copy];
-    for (id keyObj in existingKeys) {
-        if (![keyObj isKindOfClass:NSString.class]) {
-            continue;
-        }
-        NSString *key = (NSString *)keyObj;
-        if (LCIsContainerScopedAddonKey(key)) {
-            [merged removeObjectForKey:key];
-        }
-    }
-
-    if (containerSettings) {
-        for (id keyObj in containerSettings) {
-            if (![keyObj isKindOfClass:NSString.class]) {
-                continue;
-            }
-            NSString *key = (NSString *)keyObj;
-            id value = containerSettings[key];
-            if (LCIsContainerScopedAddonKey(key) && value != nil && ![value isKindOfClass:NSNull.class]) {
-                merged[key] = value;
-            }
-        }
-    }
-
-    for (id keyObj in legacyScopedFallback) {
-        if (![keyObj isKindOfClass:NSString.class]) {
-            continue;
-        }
-        NSString *key = (NSString *)keyObj;
-        if (merged[key] == nil) {
-            id value = legacyScopedFallback[key];
-            if (value != nil && ![value isKindOfClass:NSNull.class]) {
-                merged[key] = value;
-            }
-        }
-    }
-
-    BOOL spoofIDFV = [containerInfo[@"spoofIdentifierForVendor"] boolValue];
-    id scopedSpoofIDFV = containerSettings[@"deviceSpoofIdentifiers"];
-    if ([scopedSpoofIDFV respondsToSelector:@selector(boolValue)]) {
-        spoofIDFV = [scopedSpoofIDFV boolValue];
-    }
-    merged[@"deviceSpoofIdentifiers"] = @(spoofIDFV);
-
-    NSString *vendorID = @"";
-    id scopedVendorID = containerSettings[@"deviceSpoofVendorID"];
-    if ([scopedVendorID isKindOfClass:NSString.class]) {
-        vendorID = (NSString *)scopedVendorID;
-    } else {
-        id fallbackVendorID = containerInfo[@"spoofedIdentifierForVendor"];
-        if ([fallbackVendorID isKindOfClass:NSString.class]) {
-            vendorID = (NSString *)fallbackVendorID;
-        }
-    }
-
-    if (spoofIDFV) {
-        if (vendorID.length == 0) {
-            vendorID = NSUUID.UUID.UUIDString;
-        }
-        merged[@"deviceSpoofVendorID"] = vendorID;
-    } else {
-        [merged removeObjectForKey:@"deviceSpoofVendorID"];
-    }
-
-    if (containerId.length > 0) {
-        merged[@"LCDataUUID"] = containerId;
-    }
-
-    NSLog(@"[LC] addon merge container=%@ hasContainerSettings=%@ spoofGPS=%@ lat=%@ lon=%@",
-          containerId ?: @"(nil)",
-          containerSettings ? @"YES" : @"NO",
-          merged[@"spoofGPS"],
-          merged[@"spoofLatitude"],
-          merged[@"spoofLongitude"]);
-
-    return [merged copy];
-}
-
-static NSString *LCValidatedHomePath(void) {
-    const char *homePathCString = getenv("LC_HOME_PATH");
-    if(homePathCString == NULL || homePathCString[0] == '\0') {
-        NSLog(@"[LCBootstrap] LC_HOME_PATH is not set");
-        return nil;
-    }
-
-    NSString *homePath = [NSString stringWithUTF8String:homePathCString];
-    if(homePath == nil) {
-        NSLog(@"[LCBootstrap] LC_HOME_PATH is not valid UTF-8");
-    }
-    return homePath;
-}
 
 @implementation NSUserDefaults(LiveContainer)
 + (instancetype)lcUserDefaults {
@@ -340,9 +46,6 @@ static NSString *LCValidatedHomePath(void) {
 }
 + (NSString *)lcAppGroupPath {
     return lcAppGroupPath;
-}
-+ (NSString *)lcAppIdentityToken {
-    return lcAppIdentityToken;
 }
 + (NSString *)lcAppUrlScheme {
     return lcAppUrlScheme;
@@ -379,7 +82,7 @@ static NSString *LCValidatedHomePath(void) {
 }
 @end
 
-static BOOL checkJITEnabled(void) {
+static BOOL checkJITEnabled() {
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
     return YES;
 #else
@@ -454,6 +157,7 @@ void overwriteMainNSBundle(NSBundle *newBundle) {
         void **_MergedGlobals = (void **)aarch64_emulate_adrp_add(mainBundleImpl[i], mainBundleImpl[i+1], (uint64_t)&mainBundleImpl[i]);
         if (!_MergedGlobals) continue;
 
+        // In iOS 17, adrp+add gives _MergedGlobals+4, so it uses ldur instruction instead of ldr
         if ((mainBundleImpl[i+4] & 0xFF000000) == 0xF8000000) {
             uint64_t ptr = (uint64_t)_MergedGlobals - 4;
             _MergedGlobals = (void **)ptr;
@@ -471,24 +175,12 @@ void overwriteMainNSBundle(NSBundle *newBundle) {
 }
 
 typedef struct {
-    void *gap_0x0[4];                   // 0x00..0x18
-    char *mainExecutablePath;           // 0x20
-    size_t mainExecutablePathLen;       // 0x28
-    char *mainExecutablePathUnreal;     // 0x30
-    size_t mainExecutablePathUnrealLen; // 0x38
-} DyldConfig;
-
-// Field names used by hook__NSGetExecutablePath_overwriteExecPath below; the
-// layout is the older dyld one (0x10 = iOS 15..18.3.2, 0x20 = 18.4+), which is
-// what that hook probes for.
-typedef struct {
     void *gap_0x0[2];                  // 0x00, 0x08
     char *mainExecutablePath_old;      // 0x10
     void *gap_0x18;                    // 0x18
     char *mainExecutablePath_18_4;     // 0x20
     size_t mainExecutablePathLen_27_0; // 0x28
-} DyldConfigCompat;
-
+} DyldConfig;
 typedef struct {
     void *gap_0x0;
     DyldConfig *dyldConfig;
@@ -496,7 +188,7 @@ typedef struct {
 
 int hook__NSGetExecutablePath_overwriteExecPath(DyldAPI* dyldApiInstancePtr, char* newPath, uint32_t* bufsize) {
     assert(dyldApiInstancePtr != 0);
-    DyldConfigCompat* dyldConfig = (DyldConfigCompat *)dyldApiInstancePtr->dyldConfig;
+    DyldConfig* dyldConfig = dyldApiInstancePtr->dyldConfig;
     assert(dyldConfig != 0);
     
     char** mainExecutablePathPtr = 0;
@@ -529,7 +221,8 @@ int hook__NSGetExecutablePath_overwriteExecPath(DyldAPI* dyldApiInstancePtr, cha
 }
 
 void overwriteExecPath(const char *newExecPath) {
-    // Update dyld4 ProcessConfig mainExecutablePath in place
+    // dyld4 stores executable path in a different place (iOS 15.0 +)
+    // https://github.com/apple-oss-distributions/dyld/blob/ce1cc2088ef390df1c48a1648075bbd51c5bbc6a/dyld/DyldAPIs.cpp#L802
     int (*orig__NSGetExecutablePath)(void* dyldPtr, char* buf, uint32_t* bufsize);
     performHookDyldApi("_NSGetExecutablePath", 2, (void**)&orig__NSGetExecutablePath, hook__NSGetExecutablePath_overwriteExecPath);
     _NSGetExecutablePath((char*)newExecPath, NULL);
@@ -538,7 +231,7 @@ void overwriteExecPath(const char *newExecPath) {
 }
 
 static void *getAppEntryPoint(void *handle) {
-    uint64_t entryoff = 0;
+    uint32_t entryoff = 0;
     const struct mach_header_64 *header = (struct mach_header_64 *)getGuestAppHeader();
     uint8_t *imageHeaderPtr = (uint8_t*)header + sizeof(struct mach_header_64);
     struct load_command *command = (struct load_command *)imageHeaderPtr;
@@ -558,10 +251,10 @@ static void *getAppEntryPoint(void *handle) {
 NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]) {
     lcMainBundle = NSBundle.mainBundle;
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
+    [LCSharedUtils certificatePassword];
     isLiveProcess = true;
     lcAppUrlScheme = @"liveprocess";
     lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
-    BOOL jitLessConfigured = [LCSharedUtils isJITLessConfigured];
     lcAppGroupPath = [request[@"appGroupPath"] length] ? request[@"appGroupPath"] : nil;
     guestAppInfo = request[@"guestAppInfo"];
     guestContainerInfo = request[@"guestContainerInfo"];
@@ -580,27 +273,16 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
     NSString *bundlePath = request[@"bundlePath"];
     NSString *homePath = request[@"containerPath"];
     NSString *lcHomePath = request[@"lcHomePath"];
-    if (bundlePath.length == 0 || homePath.length == 0) {
-        return @"Missing guest extension bundle or container path.";
-    }
 
     NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
-    if (!bundle || bundle.executablePath.length == 0) {
-        return @"Guest extension executable path not found.";
-    }
 
     lcGuestAppId = bundle.bundleIdentifier;
     NSString *originalHome = NSHomeDirectory();
-    if (originalHome.length > 0) {
-        setenv("LP_HOME_PATH", originalHome.fileSystemRepresentation, 1);
-    }
-    if (lcHomePath.length > 0) {
-        setenv("LC_HOME_PATH", lcHomePath.fileSystemRepresentation, 1);
-    }
+    setenv("LP_HOME_PATH", originalHome.fileSystemRepresentation, 1);
+    setenv("LC_HOME_PATH", lcHomePath.fileSystemRepresentation, 1);
     setenv("HOME", homePath.fileSystemRepresentation, 1);
     setenv("CFFIXED_USER_HOME", homePath.fileSystemRepresentation, 1);
     setenv("TMPDIR", [[homePath stringByAppendingPathComponent:@"tmp"] stringByAppendingString:@"/"].fileSystemRepresentation, 1);
-    [LCSharedUtils cacheProcessEnvironmentPaths];
     overwriteMainNSBundle(bundle);
     overwriteMainCFBundle();
     const char *executablePath = strdup(bundle.executablePath.fileSystemRepresentation);
@@ -669,11 +351,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
 
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *homePath = LCValidatedHomePath();
-    if(homePath == nil) {
-        return @"LC_HOME_PATH is unavailable.";
-    }
-    NSString *docPath = [homePath stringByAppendingPathComponent:@"Documents"];
+    NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
     
     NSURL *appGroupFolder = nil;
     
@@ -739,17 +417,12 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     
     if(isLiveProcess && !isSideStore) {
-        lcAppIdentityToken = [lcUserDefaults stringForKey:@"hostFBSIdentityToken"];
         lcAppUrlScheme = [lcUserDefaults stringForKey:@"hostUrlScheme"];
-        [lcUserDefaults removeObjectForKey:@"hostFBSIdentityToken"];
         [lcUserDefaults removeObjectForKey:@"hostUrlScheme"];
     }
     
     NSError *error;
 
-
-
-    [LCSharedUtils cacheProcessEnvironmentPaths];
     // Setup tweak loader
     NSString *tweakFolder = nil;
     if (isSharedBundle) {
@@ -758,16 +431,6 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
     }
     setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
-    setenv("LC_GLOBAL_TWEAKS_PATH", tweakFolder.UTF8String, 1);
-
-    // Get app-specific tweak folder
-    NSString *selectedTweakFolder = guestAppInfo[@"LCTweakFolder"];
-    if (selectedTweakFolder && [selectedTweakFolder isKindOfClass:NSString.class] && selectedTweakFolder.length > 0) {
-        setenv("LC_TWEAK_FOLDER_NAME", selectedTweakFolder.UTF8String, 1);
-        
-        NSString *containerTweakPath = [tweakFolder stringByAppendingPathComponent:selectedTweakFolder];
-        setenv("LC_CONTAINER_TWEAK_PATH", containerTweakPath.UTF8String, 1);
-    }
 
     // Update TweakLoader symlink
     NSString *tweakLoaderPath = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
@@ -793,9 +456,6 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     const char *oldPath = *path;
     
     // Overwrite @executable_path
-    if (!appBundle.executablePath) {
-        return @"App's executable path not found. Please try force re-signing or reinstalling this app.";
-    }
     const char *appExecPath = appBundle.executablePath.fileSystemRepresentation;
     *path = appExecPath;
     overwriteExecPath(appExecPath);
@@ -829,9 +489,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                     bookmarkURL = [NSURL URLByResolvingBookmarkData:bookmarkData options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&err];
                     bool access = [bookmarkURL startAccessingSecurityScopedResource];
                     if(!bookmarkURL || !access) {
-                        return [NSString stringWithFormat:@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@", err.localizedDescription ?: @"unknown error"];
+                        return [@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@" stringByAppendingString:err.localizedDescription];
                     }
-                    sActiveContainerBookmarkURL = bookmarkURL;
                     [lcUserDefaults removeObjectForKey:@"error"];
                 }
                 break;
@@ -839,24 +498,15 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         }
     }
     
-    BOOL validContainerFolder = (dataUUID.length > 0 &&
-                                 [dataUUID rangeOfString:@"/"].location == NSNotFound &&
-                                 ![dataUUID isEqualToString:@"."] &&
-                                 ![dataUUID isEqualToString:@".."]);
     if(isSideStore) {
         if(isLiveProcess) {
             newHomePath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];;
             [lcUserDefaults removeObjectForKey:@"specifiedSideStoreContainerPath"];
-            if (newHomePath.length == 0) {
-                return @"SideStore container path not available. Please relaunch SideStore.";
-            }
         } else {
             newHomePath = [docPath stringByAppendingPathComponent:@"SideStore"];
         }
     } else if (bookmarkURL) {
         newHomePath = bookmarkURL.path;
-    } else if (!validContainerFolder) {
-        return [NSString stringWithFormat:@"Invalid container folder name: %@", dataUUID ?: @"(nil)"];
     } else if(isSharedBundle) {
         newHomePath = [NSString stringWithFormat:@"%@/Data/Application/%@", appGroupFolder.path, dataUUID];
         
@@ -865,61 +515,55 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     
     
-    NSString *kernelTmpDir = getenv("TMPDIR") ? @(getenv("TMPDIR")) : NSTemporaryDirectory();
-    if (kernelTmpDir.length > 1 && [kernelTmpDir hasSuffix:@"/"]) {
-        kernelTmpDir = [kernelTmpDir substringToIndex:kernelTmpDir.length - 1];
-    }
-
-    NSString *effectiveTmpDir = kernelTmpDir;
-    if (!isSideStore && validContainerFolder && kernelTmpDir.length > 0) {
-        NSString *containerTmp = [kernelTmpDir stringByAppendingPathComponent:dataUUID];
-        if ([fm createDirectoryAtPath:containerTmp withIntermediateDirectories:YES attributes:nil error:nil]) {
-            effectiveTmpDir = containerTmp;
-        }
-    }
-
     NSString *newTmpPath = [newHomePath stringByAppendingPathComponent:@"tmp"];
-    [fm removeItemAtPath:newTmpPath error:nil];
-    symlink(effectiveTmpDir.UTF8String, newTmpPath.UTF8String);
-
-    if ([guestAppInfo[@"doSymlinkInbox"] boolValue] && kernelTmpDir.length > 0) {
-        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%@/%@-Inbox", kernelTmpDir, [appBundle bundleIdentifier]];
+    remove(newTmpPath.UTF8String);
+    symlink(getenv("TMPDIR"), newTmpPath.UTF8String);
+    
+    if([guestAppInfo[@"doSymlinkInbox"] boolValue]) {
+        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%s/%@-Inbox", getenv("TMPDIR"), [appBundle bundleIdentifier]];
         NSString* inboxPath = [newHomePath stringByAppendingPathComponent:@"Inbox"];
-
+        
         if (![fm fileExistsAtPath:inboxPath]) {
             [fm createDirectoryAtPath:inboxPath withIntermediateDirectories:YES attributes:nil error:&error];
         }
-        if ([fm fileExistsAtPath:inboxSymlinkPath]) {
+        if([fm fileExistsAtPath:inboxSymlinkPath]) {
             NSString* fileType = [fm attributesOfItemAtPath:inboxSymlinkPath error:&error][NSFileType];
-            if (fileType == NSFileTypeDirectory) {
+            if(fileType == NSFileTypeDirectory) {
                 NSArray* contents = [fm contentsOfDirectoryAtPath:inboxSymlinkPath error:&error];
-                for (NSString* content in contents) {
+                for(NSString* content in contents) {
                     [fm moveItemAtPath:[inboxSymlinkPath stringByAppendingPathComponent:content] toPath:[inboxPath stringByAppendingPathComponent:content] error:&error];
                 }
                 [fm removeItemAtPath:inboxSymlinkPath error:&error];
             }
         }
-        symlink(inboxPath.UTF8String, inboxSymlinkPath.UTF8String);
-    } else if (kernelTmpDir.length > 0) {
-        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%@/%@-Inbox", kernelTmpDir, [appBundle bundleIdentifier]];
-        NSDictionary* targetAttribute = [fm attributesOfItemAtPath:inboxSymlinkPath error:&error];
-        if (targetAttribute && targetAttribute[NSFileType] == NSFileTypeSymbolicLink) {
-            [fm removeItemAtPath:inboxSymlinkPath error:&error];
-        }
-    }
+        
 
+        symlink(inboxPath.UTF8String, inboxSymlinkPath.UTF8String);
+    } else {
+        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%s/%@-Inbox", getenv("TMPDIR"), [appBundle bundleIdentifier]];
+        NSDictionary* targetAttribute = [fm attributesOfItemAtPath:inboxSymlinkPath error:&error];
+        if(targetAttribute) {
+            if(targetAttribute[NSFileType] == NSFileTypeSymbolicLink) {
+                [fm removeItemAtPath:inboxSymlinkPath error:&error];
+            }
+        }
+
+    }
+    
     setenv("CFFIXED_USER_HOME", newHomePath.UTF8String, 1);
     setenv("HOME", newHomePath.UTF8String, 1);
-    if (!isSideStore && effectiveTmpDir.length > 0 && ![effectiveTmpDir isEqualToString:kernelTmpDir]) {
-        setenv("TMPDIR", [[effectiveTmpDir stringByAppendingString:@"/"] UTF8String], 1);
-    }
+    // we don't change TMP's env in case some apps clear cache by directly deleting the tmp folder,
+    // which if symlinked, the new tmp cannot be recreated (#1040, #1125) or the app may camplain about the tmp folder being a symlimk (#884)
 
     // Setup directories
-    [LCSharedUtils ensureContainerDirectoriesAtPath:newHomePath];
+    NSArray *dirList = @[@"Library/Caches", @"Library/Cookies", @"Documents", @"SystemData"];
+    for (NSString *dir in dirList) {
+        NSString *dirPath = [newHomePath stringByAppendingPathComponent:dir];
+        [fm createDirectoryAtPath:dirPath withIntermediateDirectories:YES attributes:nil error:nil];
+    }
     
     NSString* containerInfoPath = [newHomePath stringByAppendingPathComponent:@"LCContainerInfo.plist"];
     guestContainerInfo = [NSDictionary dictionaryWithContentsOfFile:containerInfoPath];
-    guestAppInfo = LCGuestAppInfoWithMergedAddonSettings(guestAppInfo, dataUUID, guestContainerInfo);
     
     [LCSharedUtils setContainerUsingByLC:lcAppUrlScheme folderName:dataUUID auditToken:0];
 
@@ -936,10 +580,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
     NSMutableArray<NSString *> *objcArgv = NSProcessInfo.processInfo.arguments.mutableCopy;
     objcArgv[0] = appBundle.executablePath;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wundeclared-selector"
     [NSProcessInfo.processInfo performSelector:@selector(setArguments:) withObject:objcArgv];
-#pragma clang diagnostic pop
     NSProcessInfo.processInfo.processName = appBundle.infoDictionary[@"CFBundleExecutable"];
     *_CFGetProgname() = NSProcessInfo.processInfo.processName.UTF8String;
     Class swiftNSProcessInfo = NSClassFromString(@"_NSSwiftProcessInfo");
@@ -957,590 +598,27 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(!isSideStore) {
         SecItemGuestHooksInit();
         NSFMGuestHooksInit();
-        initBackgroundKeepAlive();
+        initDead10ccFix();
     }
-    // background-suspend lock fix should always run: it only protects against
-    // RunningBoard killing the guest for held file locks, independent of the
-    // SideStore launch path
-    initDead10ccFix();
     if(isLiveProcess) {
         NSURLSCGuestHooksInit();
     }
-    
-    // Initialize Ghost-style device spoofing (profile-based with per-feature overrides)
-    //
-    // Same failure category as the spoofSDKVersion fix above: SideStore's own
-    // code makes @available / OS-version-gated decisions, and spoofing
-    // UIDevice.systemVersion / NSProcessInfo.operatingSystemVersion to a
-    // profile value (e.g. "18.1") that doesn't match the real OS actually
-    // running lets it decide a class/method is (or isn't) available when the
-    // real runtime disagrees — that's the same class of "unrecognized
-    // selector" crash as before, just from a different spoofed value.
-    // Force it off for SideStore regardless of the per-app setting, same as
-    // spoofSDKVersion.
-    BOOL useProfileSpoofing = !isSideStore && [guestAppInfo[@"deviceSpoofingEnabled"] boolValue];
-    BOOL legacyContainerIDFVEnabled = [guestContainerInfo[@"spoofIdentifierForVendor"] boolValue];
-    BOOL containerSpoofProfileEnabled = !isSideStore && [guestContainerInfo[@"spoofProfileEnabled"] boolValue];
-    LCDeviceSpoofingBeginConfiguration();
-    LCSetDeviceSpoofingEnabled(NO);
-    // Reset per-launch version/kernel overrides so previous guest settings cannot leak.
-    LCSetSpoofedSystemVersion(nil);
-    LCSetSpoofedBuildVersion(nil);
-    LCSetSpoofedKernelVersion(nil);
-    LCSetSpoofedKernelRelease(nil);
-    LCSetSpoofedHardwareModel(nil);
-
-    if(useProfileSpoofing) {
-        NSString *deviceProfile = guestAppInfo[@"deviceSpoofProfile"];
-        if (deviceProfile.length == 0) {
-            deviceProfile = @"iPhone 17";
-        }
-        LCSetDeviceProfile(deviceProfile);
-        // Always derive CPU core count and RAM from selected device profile.
-        // Clearing custom overrides prevents stale cross-launch mismatches.
-        LCSetSpoofedCPUCount(0);
-        LCSetSpoofedPhysicalMemory(0);
-
-        // Independent iOS version override
-        NSString *customVersion = guestAppInfo[@"deviceSpoofCustomVersion"];
-        if (customVersion.length > 0) {
-            LCSetSpoofedSystemVersion(customVersion);
-            NSString *mappedBuild = LCSpoofBuildForSystemVersion(customVersion);
-            if (mappedBuild.length > 0) {
-                LCSetSpoofedBuildVersion(mappedBuild);
-            }
-        }
-        NSString *buildOverride = guestAppInfo[@"deviceSpoofBuildVersion"];
-        if (buildOverride.length == 0) {
-            buildOverride = guestAppInfo[@"iosVersionBuild"];
-        }
-        if (buildOverride.length > 0) {
-            LCSetSpoofedBuildVersion(buildOverride);
-        }
-
-        // Device name spoofing
-        if ([guestAppInfo[@"deviceSpoofDeviceName"] boolValue]) {
-            NSString *deviceName = guestAppInfo[@"deviceSpoofDeviceNameValue"];
-            if (deviceName.length > 0) {
-                LCSetSpoofedDeviceName(deviceName);
-            }
-        }
-
-        // Carrier spoofing
-        if ([guestAppInfo[@"deviceSpoofCarrier"] boolValue]) {
-            NSString *carrierName = guestAppInfo[@"deviceSpoofCarrierName"];
-            if (carrierName.length > 0) {
-                LCSetSpoofedCarrierName(carrierName);
-            }
-            NSString *carrierMCC = guestAppInfo[@"deviceSpoofMCC"];
-            if (carrierMCC.length > 0) {
-                LCSetSpoofedCarrierMCC(carrierMCC);
-            }
-            NSString *carrierMNC = guestAppInfo[@"deviceSpoofMNC"];
-            if (carrierMNC.length > 0) {
-                LCSetSpoofedCarrierMNC(carrierMNC);
-            }
-            NSString *carrierCountry = guestAppInfo[@"deviceSpoofCarrierCountry"];
-            if (carrierCountry.length > 0) {
-                LCSetSpoofedCarrierCountryCode(carrierCountry);
-                LCSetSpoofedPreferredCountryCode(carrierCountry);
-            }
-        }
-
-        BOOL spoofCellularType = [guestAppInfo[@"deviceSpoofCellularTypeEnabled"] boolValue] ||
-                                 [guestAppInfo[@"enableSpoofCellularType"] boolValue];
-        id cellularTypeObj = guestAppInfo[@"deviceSpoofCellularType"] ?: guestAppInfo[@"cellularType"];
-        if (!spoofCellularType &&
-            guestAppInfo[@"deviceSpoofCellularTypeEnabled"] == nil &&
-            guestAppInfo[@"enableSpoofCellularType"] == nil &&
-            cellularTypeObj != nil) {
-            spoofCellularType = YES;
-        }
-        if (spoofCellularType && cellularTypeObj != nil) {
-            LCSetSpoofedCellularType([cellularTypeObj integerValue]);
-        }
-
-        BOOL spoofNetworkInfo = [guestAppInfo[@"deviceSpoofNetworkInfo"] boolValue] ||
-                                [guestAppInfo[@"enableSpoofNetworkInfo"] boolValue];
-        LCSetNetworkInfoSpoofingEnabled(spoofNetworkInfo);
-
-        NSString *wifiSSID = guestAppInfo[@"deviceSpoofWiFiSSID"];
-        if (wifiSSID.length == 0) {
-            wifiSSID = guestAppInfo[@"wifiSSID"];
-        }
-        if (wifiSSID.length > 0) {
-            LCSetSpoofedWiFiSSID(wifiSSID);
-        }
-
-        NSString *wifiBSSID = guestAppInfo[@"deviceSpoofWiFiBSSID"];
-        if (wifiBSSID.length == 0) {
-            wifiBSSID = guestAppInfo[@"wifiBSSID"];
-        }
-        if (wifiBSSID.length > 0) {
-            LCSetSpoofedWiFiBSSID(wifiBSSID);
-        }
-
-        BOOL spoofWiFiAddress = [guestAppInfo[@"deviceSpoofWiFiAddressEnabled"] boolValue] ||
-                                [guestAppInfo[@"enableSpoofWiFi"] boolValue];
-        NSString *wifiAddress = guestAppInfo[@"deviceSpoofWiFiAddress"];
-        if (wifiAddress.length == 0) {
-            wifiAddress = guestAppInfo[@"wifiAddress"];
-        }
-        if (!spoofWiFiAddress &&
-            guestAppInfo[@"deviceSpoofWiFiAddressEnabled"] == nil &&
-            guestAppInfo[@"enableSpoofWiFi"] == nil &&
-            wifiAddress.length > 0) {
-            spoofWiFiAddress = YES;
-        }
-        LCSetWiFiAddressSpoofingEnabled(spoofWiFiAddress);
-        if (wifiAddress.length > 0) {
-            LCSetSpoofedWiFiAddress(wifiAddress);
-        }
-
-        BOOL spoofCellularAddress = [guestAppInfo[@"deviceSpoofCellularAddressEnabled"] boolValue] ||
-                                    [guestAppInfo[@"enableSpoofCellular"] boolValue];
-        NSString *cellularAddress = guestAppInfo[@"deviceSpoofCellularAddress"];
-        if (cellularAddress.length == 0) {
-            cellularAddress = guestAppInfo[@"cellularAddress"];
-        }
-        if (!spoofCellularAddress &&
-            guestAppInfo[@"deviceSpoofCellularAddressEnabled"] == nil &&
-            guestAppInfo[@"enableSpoofCellular"] == nil &&
-            cellularAddress.length > 0) {
-            spoofCellularAddress = YES;
-        }
-        LCSetCellularAddressSpoofingEnabled(spoofCellularAddress);
-        if (cellularAddress.length > 0) {
-            LCSetSpoofedCellularAddress(cellularAddress);
-        }
-
-        // MAC address spoofing (en0)
-        id macEnabledObj = guestAppInfo[@"deviceSpoofMACAddressEnabled"];
-        BOOL spoofMAC = macEnabledObj ? [macEnabledObj boolValue] : NO;
-        NSString *macAddress = guestAppInfo[@"deviceSpoofMACAddress"];
-        if (!spoofMAC && macEnabledObj == nil && macAddress.length > 0) {
-            spoofMAC = YES;
-        }
-        if (spoofMAC && macAddress.length > 0) {
-            LCSetSpoofedMACAddress(macAddress);
-        }
-
-        // Identifier spoofing (IDFV / IDFA)
-        id spoofIdentifiersObj = guestAppInfo[@"deviceSpoofIdentifiers"];
-        BOOL spoofIdentifiers = spoofIdentifiersObj ? [spoofIdentifiersObj boolValue] : legacyContainerIDFVEnabled;
-        if (spoofIdentifiers) {
-            NSString *vendorID = guestAppInfo[@"deviceSpoofVendorID"];
-            if (vendorID.length == 0) {
-                vendorID = guestContainerInfo[@"spoofedIdentifierForVendor"];
-            }
-            if (vendorID.length > 0) {
-                LCSetSpoofedVendorID(vendorID);
-            }
-            NSString *advertisingID = guestAppInfo[@"deviceSpoofAdvertisingID"];
-            if (advertisingID.length > 0) {
-                LCSetSpoofedAdvertisingID(advertisingID);
-            }
-        }
-
-        // Ad tracking spoofing (optional override; auto by default)
-        NSString *adTrackingMode = guestAppInfo[@"deviceSpoofAdTrackingMode"];
-        if ([adTrackingMode isKindOfClass:[NSString class]] && adTrackingMode.length > 0) {
-            NSString *normalized = [adTrackingMode lowercaseString];
-            if ([normalized isEqualToString:@"enabled"]) {
-                LCSetSpoofedAdTrackingEnabled(YES);
-            } else if ([normalized isEqualToString:@"disabled"]) {
-                LCSetSpoofedAdTrackingEnabled(NO);
-            }
-        }
-
-        id securityMasterObj = guestAppInfo[@"deviceSpoofSecurityEnabled"];
-        BOOL securityMasterEnabled = securityMasterObj ? [securityMasterObj boolValue] : YES;
-
-        id deviceCheckerObj = guestAppInfo[@"deviceSpoofDeviceChecker"];
-        if (deviceCheckerObj == nil) {
-            deviceCheckerObj = guestAppInfo[@"enableSpoofDeviceChecker"];
-        }
-        BOOL spoofDeviceCheck = deviceCheckerObj ? [deviceCheckerObj boolValue] :
-                                (securityMasterEnabled || [guestAppInfo[@"deviceSpoofIdentifiers"] boolValue]);
-
-        id appAttestObj = guestAppInfo[@"deviceSpoofAppAttest"];
-        if (appAttestObj == nil) {
-            appAttestObj = guestAppInfo[@"enableSpoofAppAttest"];
-        }
-        BOOL spoofAppAttest = appAttestObj ? [appAttestObj boolValue] : spoofDeviceCheck;
-        LCSetDeviceCheckSpoofingEnabled(spoofDeviceCheck);
-        LCSetAppAttestSpoofingEnabled(spoofAppAttest);
-
-        id cloudTokenSetting = guestAppInfo[@"deviceSpoofCloudToken"];
-        if (cloudTokenSetting == nil) {
-            cloudTokenSetting = guestAppInfo[@"enableSpoofCloudToken"];
-        }
-        BOOL spoofCloudToken = cloudTokenSetting ? [cloudTokenSetting boolValue] : securityMasterEnabled;
-        LCSetICloudPrivacyProtectionEnabled(spoofCloudToken);
-
-        // Siri privacy protection (opt-in)
-        BOOL spoofSiri = [guestAppInfo[@"deviceSpoofSiriPrivacyProtection"] boolValue];
-        LCSetSiriPrivacyProtectionEnabled(spoofSiri);
-
-        // Timezone spoofing
-        if ([guestAppInfo[@"deviceSpoofTimezone"] boolValue]) {
-            NSString *timezone = guestAppInfo[@"deviceSpoofTimezoneValue"];
-            if (timezone.length > 0) {
-                LCSetSpoofedTimezone(timezone);
-            }
-        }
-
-        // Locale spoofing
-        BOOL spoofLocale = [guestAppInfo[@"deviceSpoofLocale"] boolValue] ||
-                           [guestAppInfo[@"enableSpoofLocale"] boolValue];
-        if (spoofLocale) {
-            NSString *locale = guestAppInfo[@"deviceSpoofLocaleValue"];
-            if (locale.length == 0) {
-                locale = guestAppInfo[@"localeID"];
-            }
-            if (locale.length > 0) {
-                LCSetSpoofedLocale(locale);
-            }
-        }
-        NSString *currencyCode = guestAppInfo[@"deviceSpoofLocaleCurrencyCode"];
-        if (currencyCode.length == 0) {
-            currencyCode = guestAppInfo[@"localeCurrencyCode"];
-        }
-        if (currencyCode.length > 0) {
-            LCSetSpoofedLocaleCurrencyCode(currencyCode);
-        }
-        NSString *currencySymbol = guestAppInfo[@"deviceSpoofLocaleCurrencySymbol"];
-        if (currencySymbol.length == 0) {
-            currencySymbol = guestAppInfo[@"localeCurrencySymbol"];
-        }
-        if (currencySymbol.length > 0) {
-            LCSetSpoofedLocaleCurrencySymbol(currencySymbol);
-        }
-
-        NSString *preferredCountry = guestAppInfo[@"deviceSpoofPreferredCountry"];
-        if (preferredCountry.length == 0) {
-            preferredCountry = guestAppInfo[@"localeCountryCode"];
-        }
-        if (preferredCountry.length == 0) {
-            preferredCountry = guestAppInfo[@"deviceSpoofCarrierCountry"];
-        }
-        if (preferredCountry.length > 0) {
-            LCSetSpoofedPreferredCountryCode(preferredCountry);
-        }
-
-        NSString *installationID = guestAppInfo[@"deviceSpoofInstallationID"];
-        if (installationID.length > 0) {
-            LCSetSpoofedInstallationID(installationID);
-        }
-
-        NSString *persistentDeviceID = guestAppInfo[@"deviceSpoofPersistentDeviceID"];
-        if (persistentDeviceID.length == 0) {
-            persistentDeviceID = guestAppInfo[@"persistentDeviceID"];
-        }
-        if (persistentDeviceID.length == 0) {
-            persistentDeviceID = guestAppInfo[@"deviceID"];
-        }
-        if (persistentDeviceID.length > 0) {
-            LCSetSpoofedPersistentDeviceID(persistentDeviceID);
-        }
-
-        BOOL spoofKernelVersion = [guestAppInfo[@"deviceSpoofKernelVersionEnabled"] boolValue] ||
-                                  [guestAppInfo[@"enableSpoofKernelVersion"] boolValue];
-        NSString *kernelVersion = guestAppInfo[@"deviceSpoofKernelVersion"];
-        NSString *kernelRelease = guestAppInfo[@"deviceSpoofKernelRelease"];
-        BOOL explicitKernelOverride = (kernelVersion.length > 0 || kernelRelease.length > 0);
-
-        // Migrate historical iPhone 17 defaults that used older T8140/T8130 kernel codes.
-        // If present, prefer profile-derived kernel metadata (T8150) for consistency.
-        NSString *normalizedProfile = [[[deviceProfile lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""]
-                                       stringByReplacingOccurrencesOfString:@"-" withString:@""];
-        BOOL isIPhone17FamilyProfile = [normalizedProfile hasPrefix:@"iphone17"];
-        if (explicitKernelOverride && isIPhone17FamilyProfile) {
-            NSString *normalizedKernel = kernelVersion.lowercaseString;
-            BOOL hasLegacySocCode = [normalizedKernel containsString:@"release_arm64_t8140"] ||
-                                    [normalizedKernel containsString:@"release_arm64_t8130"];
-            BOOL hasLegacyKernelRelease = (kernelRelease.length > 0 && [kernelRelease hasPrefix:@"24."]);
-            if (hasLegacySocCode || hasLegacyKernelRelease) {
-                kernelVersion = @"";
-                kernelRelease = @"";
-                explicitKernelOverride = NO;
-            }
-        }
-
-        // In profile mode, do not fallback to legacy keys to avoid stale overrides
-        // superseding the selected profile's kernel metadata.
-        if (!explicitKernelOverride && !useProfileSpoofing) {
-            if (kernelVersion.length == 0) {
-                kernelVersion = guestAppInfo[@"kernelVersion"];
-            }
-            if (kernelVersion.length == 0) {
-                kernelVersion = guestAppInfo[@"selectedKernelVersion"];
-            }
-            if (kernelRelease.length == 0) {
-                kernelRelease = guestAppInfo[@"kernelVersionDarwin"];
-            }
-            explicitKernelOverride = (kernelVersion.length > 0 || kernelRelease.length > 0);
-        }
-
-        if (!spoofKernelVersion && guestAppInfo[@"enableSpoofKernelVersion"] == nil && explicitKernelOverride) {
-            spoofKernelVersion = YES;
-        }
-        if (spoofKernelVersion && explicitKernelOverride) {
-            if (kernelVersion.length > 0) {
-                LCSetSpoofedKernelVersion(kernelVersion);
-            }
-            if (kernelRelease.length > 0) {
-                LCSetSpoofedKernelRelease(kernelRelease);
-            }
-        }
-
-        BOOL spoofProximity = [guestAppInfo[@"deviceSpoofProximity"] boolValue] ||
-                              [guestAppInfo[@"enableSpoofProximity"] boolValue];
-        BOOL spoofOrientation = [guestAppInfo[@"deviceSpoofOrientation"] boolValue] ||
-                                [guestAppInfo[@"enableSpoofOrientation"] boolValue];
-        BOOL spoofGyroscope = [guestAppInfo[@"deviceSpoofGyroscope"] boolValue] ||
-                              [guestAppInfo[@"enableSpoofGyroscope"] boolValue];
-        LCSetProximitySpoofingEnabled(spoofProximity);
-        LCSetOrientationSpoofingEnabled(spoofOrientation);
-        LCSetGyroscopeSpoofingEnabled(spoofGyroscope);
-
-        // Screen capture detection blocking
-        id spoofMessageObj = guestAppInfo[@"enableSpoofMessage"];
-        BOOL spoofMessage = spoofMessageObj ? [spoofMessageObj boolValue] : securityMasterEnabled;
-        id spoofMailObj = guestAppInfo[@"enableSpoofMail"];
-        BOOL spoofMail = spoofMailObj ? [spoofMailObj boolValue] : securityMasterEnabled;
-        id spoofBugsnagObj = guestAppInfo[@"enableSpoofBugsnag"];
-        BOOL spoofBugsnag = spoofBugsnagObj ? [spoofBugsnagObj boolValue] : securityMasterEnabled;
-        id spoofCraneObj = guestAppInfo[@"enableSpoofCrane"];
-        BOOL spoofCrane = spoofCraneObj ? [spoofCraneObj boolValue] : securityMasterEnabled;
-        id spoofPasteboardObj = guestAppInfo[@"enableSpoofPasteboard"];
-        BOOL spoofPasteboard = spoofPasteboardObj ? [spoofPasteboardObj boolValue] : securityMasterEnabled;
-        id spoofAlbumObj = guestAppInfo[@"enableSpoofAlbum"];
-        BOOL spoofAlbum = spoofAlbumObj ? [spoofAlbumObj boolValue] : securityMasterEnabled;
-        id spoofAppiumObj = guestAppInfo[@"enableSpoofAppium"];
-        if (spoofAppiumObj == nil) {
-            spoofAppiumObj = guestAppInfo[@"deviceSpoofAppium"];
-        }
-        BOOL spoofAppium = spoofAppiumObj ? [spoofAppiumObj boolValue] : securityMasterEnabled;
-        id spoofKeyboardObj = guestAppInfo[@"enableSpoofKeyboard"];
-        if (spoofKeyboardObj == nil) {
-            spoofKeyboardObj = guestAppInfo[@"deviceSpoofKeyboard"];
-        }
-        BOOL spoofKeyboard = spoofKeyboardObj ? [spoofKeyboardObj boolValue] : securityMasterEnabled;
-        id spoofUserDefaultsObj = guestAppInfo[@"enableSpoofUserDefaults"];
-        if (spoofUserDefaultsObj == nil) {
-            spoofUserDefaultsObj = guestAppInfo[@"deviceSpoofUserDefaults"];
-        }
-        BOOL spoofUserDefaults = spoofUserDefaultsObj ? [spoofUserDefaultsObj boolValue] : securityMasterEnabled;
-        id spoofEntitlementsObj = guestAppInfo[@"enableSpoofEntitlements"];
-        if (spoofEntitlementsObj == nil) {
-            spoofEntitlementsObj = guestAppInfo[@"deviceSpoofEntitlements"];
-        }
-        BOOL spoofEntitlements = spoofEntitlementsObj ? [spoofEntitlementsObj boolValue] : securityMasterEnabled;
-        id spoofFileTimestampsObj = guestAppInfo[@"deviceSpoofFileTimestamps"];
-        if (spoofFileTimestampsObj == nil) {
-            spoofFileTimestampsObj = guestAppInfo[@"enableSpoofFileTimestamps"];
-        }
-        BOOL spoofFileTimestamps = spoofFileTimestampsObj ? [spoofFileTimestampsObj boolValue] : securityMasterEnabled;
-        LCSetSpoofMessageEnabled(spoofMessage);
-        LCSetSpoofMailEnabled(spoofMail);
-        LCSetSpoofBugsnagEnabled(spoofBugsnag);
-        LCSetSpoofCraneEnabled(spoofCrane);
-        LCSetSpoofPasteboardEnabled(spoofPasteboard);
-        LCSetSpoofAlbumEnabled(spoofAlbum);
-        LCSetSpoofAppiumEnabled(spoofAppium);
-        LCSetKeyboardSpoofingEnabled(spoofKeyboard);
-        LCSetUserDefaultsSpoofingEnabled(spoofUserDefaults);
-        LCSetEntitlementsSpoofingEnabled(spoofEntitlements);
-        LCSetFileTimestampSpoofingEnabled(spoofFileTimestamps);
-
-        id spoofScreenCaptureObj = guestAppInfo[@"deviceSpoofScreenCapture"];
-        if (spoofScreenCaptureObj == nil) {
-            spoofScreenCaptureObj = guestAppInfo[@"enableSpoofScreenCapture"];
-        }
-        BOOL spoofScreenCaptureMaster = spoofScreenCaptureObj ? [spoofScreenCaptureObj boolValue] : securityMasterEnabled;
-        BOOL spoofScreenCaptureGroup = spoofScreenCaptureMaster ||
-                                       spoofMessage || spoofMail || spoofBugsnag || spoofCrane ||
-                                       spoofPasteboard || spoofAlbum || spoofAppium;
-        if (spoofScreenCaptureGroup) {
-            LCSetScreenCaptureBlockEnabled(YES);
-            id albumBlacklist = guestAppInfo[@"deviceSpoofAlbumBlacklist"] ?: guestAppInfo[@"albumBlacklistArray"];
-            if (spoofAlbum && [albumBlacklist isKindOfClass:[NSArray class]]) {
-                LCSetAlbumBlacklistArray(albumBlacklist);
-            }
-        }
-
-        // Boot time / uptime spoofing (Project-X BootTimeHooks parity)
-        if ([guestAppInfo[@"deviceSpoofBootTime"] boolValue]) {
-            NSString *range = guestAppInfo[@"deviceSpoofBootTimeRange"] ?: @"medium";
-            id randomizeObj = guestAppInfo[@"deviceSpoofBootTimeRandomize"];
-            BOOL randomize = randomizeObj ? [randomizeObj boolValue] : YES;
-            if (randomize) {
-                LCSetSpoofedBootTimeRange(range);
-            } else {
-                LCSetSpoofedUptimeSeconds(LCUptimeSecondsFromPreset(range));
-            }
-        }
-
-        // Canvas/WebGL/Audio fingerprint protection (default ON to match historical profile spoofing behavior)
-        id canvasSetting = guestAppInfo[@"deviceSpoofCanvasFingerprintProtection"];
-        BOOL canvasProtectionEnabled = canvasSetting ? [canvasSetting boolValue] : YES;
-        LCSetCanvasFingerprintProtectionEnabled(canvasProtectionEnabled);
-
-        // User-Agent spoofing
-        if ([guestAppInfo[@"deviceSpoofUserAgent"] boolValue]) {
-            NSString *ua = guestAppInfo[@"deviceSpoofUserAgentValue"];
-            if (ua.length > 0) {
-                LCSetSpoofedUserAgent(ua);
-            }
-        }
-
-        // Battery spoofing (Project-X BatteryHooks parity)
-        if ([guestAppInfo[@"deviceSpoofBattery"] boolValue]) {
-            id randomizeObj = guestAppInfo[@"deviceSpoofBatteryRandomize"];
-            BOOL randomize = randomizeObj ? [randomizeObj boolValue] : YES;
-            if (randomize) {
-                LCRandomizeBattery();
-            } else {
-                float level = [guestAppInfo[@"deviceSpoofBatteryLevel"] floatValue];
-                int state = [guestAppInfo[@"deviceSpoofBatteryState"] intValue];
-                LCSetSpoofedBatteryLevel(level);
-                LCSetSpoofedBatteryState(state);
-            }
-        }
-
-        // Storage capacity spoofing
-        if ([guestAppInfo[@"deviceSpoofStorage"] boolValue]) {
-            NSString *cap = guestAppInfo[@"deviceSpoofStorageCapacity"];
-            if (cap.length == 0) {
-                cap = LCDefaultStorageCapacityForProfile(deviceProfile);
-            }
-            long long capGB = [cap longLongValue];
-            if (capGB <= 0) {
-                cap = LCDefaultStorageCapacityForProfile(deviceProfile);
-                capGB = [cap longLongValue];
-            }
-            id randomizeFreeObj = guestAppInfo[@"deviceSpoofStorageRandomFree"];
-            BOOL randomizeFree = randomizeFreeObj ? [randomizeFreeObj boolValue] : YES;
-            LCSetStorageRandomFreeEnabled(randomizeFree);
-            LCSetSpoofedStorageCapacity(capGB);
-            if (!randomizeFree) {
-                NSString *freeGB = guestAppInfo[@"deviceSpoofStorageFreeGB"];
-                if (freeGB.length > 0) {
-                    LCSetSpoofedStorageFree(freeGB);
-                }
-            }
-        }
-
-        // Brightness spoofing
-        if ([guestAppInfo[@"deviceSpoofBrightness"] boolValue]) {
-            id randomizeObj = guestAppInfo[@"deviceSpoofBrightnessRandomize"];
-            BOOL randomize = randomizeObj ? [randomizeObj boolValue] : NO;
-            if (randomize) {
-                LCRandomizeBrightness();
-            } else {
-                LCSetSpoofedBrightness([guestAppInfo[@"deviceSpoofBrightnessValue"] floatValue]);
-            }
-        }
-
-        // Thermal state spoofing
-        if ([guestAppInfo[@"deviceSpoofThermal"] boolValue]) {
-            LCSetSpoofedThermalState([guestAppInfo[@"deviceSpoofThermalState"] intValue]);
-        }
-
-        // Low power mode spoofing
-        if ([guestAppInfo[@"deviceSpoofLowPowerMode"] boolValue]) {
-            LCSetSpoofedLowPowerMode(YES, [guestAppInfo[@"deviceSpoofLowPowerModeValue"] boolValue]);
-        }
-
-    }
-    
     // ignore setting handler from guest app
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, NSSetUncaughtExceptionHandler, hook_do_nothing, nil);
     
     BOOL hookDlopen = !isSideStore && !isSharedBundle && LCSharedUtils.certificatePassword && isLiveProcess;
-    // SDK version spoofing overrides dyld_program_sdk_at_least/dyld_get_program_sdk_version,
-    // which CoreData's store-loading path (NSPersistentContainer ->
-    // NSPersistentStoreCoordinator) branches its internal behavior on. Feeding
-    // SideStore's bundled AltStoreCore a fake SDK version makes that codepath
-    // assume a different object shape than what's actually present at
-    // runtime, which is what crashes it with "unrecognized selector sent to
-    // instance" inside its persistent store setup. Same category of
-    // incompatibility as the other isSideStore special-cases in this file —
-    // force it off for SideStore regardless of the per-app setting, rather
-    // than leave a user-configurable option that reliably crashes this one app.
-    uint32_t spoofSDKVersion = isSideStore ? 0 : [guestAppInfo[@"spoofSDKVersion"] unsignedIntValue];
-    DyldHooksInit([guestAppInfo[@"hideLiveContainer"] boolValue], hookDlopen, spoofSDKVersion);
+    DyldHooksInit([guestAppInfo[@"hideLiveContainer"] boolValue], hookDlopen, [guestAppInfo[@"spoofSDKVersion"] unsignedIntValue]);
     
-    // IDFV spoofing is handled by UIKit+GuestHooks.m via UIDevice.identifierForVendor swizzle,
-    // which supports both blocking (blockDeviceInfoReads) and spoofing with a stable public API.
-    // No need to also hook LSApplicationWorkspace.deviceIdentifierForVendor here.
-
-    // Per-container device spoofing overrides (LCContainerView.swift "Container Device
-    // Spoofing" section). These are independent of, and take precedence over, the
-    // app-level profile spoofing above -- a container can turn spoofing on even if the
-    // app-level toggle is off, and any field it sets here overrides the profile value.
-    //
-    // Not every container-level field has a native counterpart yet:
-    //  - spoofSystemName has no override setter (DeviceSpoofing.m only ever reports "iOS").
-    //  - spoofSubscriberIdentifier / spoofSubscriberCarrierTokenBase64 / SIM-inserted state
-    //    have no corresponding hooks in DeviceSpoofing.m at all (no CTTelephonyNetworkInfo
-    //    subscriber/SIM hooks exist), so those three fields are stored but not yet enforced.
-    if (containerSpoofProfileEnabled) {
-        NSString *containerDeviceName = guestContainerInfo[@"spoofDeviceName"];
-        if (containerDeviceName.length > 0) {
-            LCSetSpoofedDeviceName(containerDeviceName);
-        }
-        NSString *containerDeviceModel = guestContainerInfo[@"spoofDeviceModel"];
-        if (containerDeviceModel.length > 0) {
-            LCSetSpoofedDeviceModel(containerDeviceModel);
-        }
-        NSString *containerHardwareModel = guestContainerInfo[@"spoofHardwareModel"];
-        if (containerHardwareModel.length > 0) {
-            LCSetSpoofedHardwareModel(containerHardwareModel);
-        }
-        NSString *containerSystemVersion = guestContainerInfo[@"spoofSystemVersion"];
-        if (containerSystemVersion.length > 0) {
-            LCSetSpoofedSystemVersion(containerSystemVersion);
-        }
-        NSString *containerLocale = guestContainerInfo[@"spoofLocaleIdentifier"];
-        if (containerLocale.length > 0) {
-            LCSetSpoofedLocale(containerLocale);
-        }
-        NSString *containerTimeZone = guestContainerInfo[@"spoofTimeZoneIdentifier"];
-        if (containerTimeZone.length > 0) {
-            LCSetSpoofedTimezone(containerTimeZone);
-        }
-        id containerBatteryLevel = guestContainerInfo[@"spoofBatteryLevel"];
-        if ([containerBatteryLevel isKindOfClass:[NSNumber class]]) {
-            LCSetSpoofedBatteryLevel([containerBatteryLevel floatValue]);
-        }
-        id containerBatteryState = guestContainerInfo[@"spoofBatteryState"];
-        if ([containerBatteryState isKindOfClass:[NSNumber class]]) {
-            LCSetSpoofedBatteryState([containerBatteryState integerValue]);
-        }
-        if ([guestContainerInfo[@"spoofLowPowerModeEnabled"] boolValue]) {
-            LCSetSpoofedLowPowerMode(YES, YES);
-        }
-        NSString *containerRadioAccessTechnology = guestContainerInfo[@"spoofRadioAccessTechnology"];
-        if (containerRadioAccessTechnology.length > 0) {
-            if ([containerRadioAccessTechnology isEqualToString:@"CTRadioAccessTechnologyNRNSA"]) {
-                LCSetSpoofedCellularType(0);
-            } else if ([containerRadioAccessTechnology isEqualToString:@"CTRadioAccessTechnologyWCDMA"]) {
-                LCSetSpoofedCellularType(2);
-            } else {
-                LCSetSpoofedCellularType(1); // default/fallback: LTE
+    if([guestContainerInfo[@"spoofIdentifierForVendor"] boolValue]) {
+        NSString* idForVendorStr = guestContainerInfo[@"spoofedIdentifierForVendor"];
+        if([idForVendorStr isKindOfClass:NSString.class]) {
+            NSUUID* idForVendorUUID = [[NSUUID UUID] initWithUUIDString:idForVendorStr];
+            if(idForVendorUUID) {
+                IDFVHookInit(idForVendorUUID);
             }
         }
     }
-
-    LCDeviceSpoofingEndConfiguration();
     
-    // Install DeviceSpoofing hooks after Dyld so Dyld stays the authoritative owner for shared hook surfaces.
-    if (useProfileSpoofing || containerSpoofProfileEnabled) {
-        LCSetDeviceSpoofingEnabled(YES);
-        DeviceSpoofingGuestHooksInit();
-    }
     bool is32bit = [guestAppInfo[@"is32bit"] boolValue];
     if(is32bit) {
         [lcUserDefaults removeObjectForKey:@"LC32BitTranslationLayerLogFile"];
@@ -1569,23 +647,6 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         appExecPath = strdup(selected32bitLayerBundle.executablePath.UTF8String);
         overwriteExecPath(appExecPath);
     }
-    NSString *pendingDebugBundleId = [lcSharedDefaults stringForKey:@"LCDebugPendingBundleID"];
-    NSString *pendingDebugRelPath = [lcSharedDefaults stringForKey:@"LCDebugPendingRelativePath"];
-    const char *envDebugMode = getenv("LC_DEBUG_MODE");
-    BOOL pendingMatched =
-        (pendingDebugBundleId.length > 0 && ([pendingDebugBundleId isEqualToString:appBundle.bundleIdentifier] || [pendingDebugBundleId isEqualToString:lcGuestAppId])) ||
-        (pendingDebugRelPath.length > 0 && [pendingDebugRelPath isEqualToString:selectedApp]);
-    if (pendingMatched) {
-        [lcSharedDefaults removeObjectForKey:@"LCDebugPendingBundleID"];
-        [lcSharedDefaults removeObjectForKey:@"LCDebugPendingRelativePath"];
-    }
-    BOOL debugModeActive = (envDebugMode && envDebugMode[0] == '1') ||
-        [guestAppInfo[@"LCDebugModeEnabled"] boolValue] ||
-        pendingMatched;
-    if (debugModeActive) {
-        setenv("LC_DEBUG_MODE", "1", 1);
-    }
-
     if(![guestAppInfo[@"dontInjectTweakLoader"] boolValue]) {
         tweakLoaderLoaded = true;
     }
@@ -1621,22 +682,10 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     if([guestAppInfo[@"dontInjectTweakLoader"] boolValue] && ![guestAppInfo[@"dontLoadTweakLoader"] boolValue]) {
         tweakLoaderLoaded = true;
-        // This is the runtime fallback used when the exec couldn't be patched
-        // to load TweakLoader.dylib automatically (most commonly
-        // PATCH_EXEC_RESULT_NO_SPACE_FOR_TWEAKLOADER -- see LCAppInfo.m,
-        // where that sets dontInjectTweakLoader=YES on import). The result
-        // was never checked here, so if this dlopen itself fails for any
-        // reason, every tweak in TweakLoader.dylib (Force Landscape Mode,
-        // the keychain hooks, all of it) silently never runs, with nothing
-        // in any log to say why.
-        void *tweakLoaderHandle;
         if([guestAppInfo[@"hideLiveContainer"] boolValue]) {
-            tweakLoaderHandle = dlopen([lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"].UTF8String, RTLD_LAZY|RTLD_GLOBAL);
+            dlopen([lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"].UTF8String, RTLD_LAZY|RTLD_GLOBAL);
         } else {
-            tweakLoaderHandle = dlopen("@loader_path/../TweakLoader.dylib", RTLD_LAZY|RTLD_GLOBAL);
-        }
-        if (!tweakLoaderHandle) {
-            NSLog(@"[LCBootstrap] fallback TweakLoader.dylib dlopen failed: %s", dlerror());
+            dlopen("@loader_path/../TweakLoader.dylib", RTLD_LAZY|RTLD_GLOBAL);
         }
     }
     
@@ -1674,14 +723,6 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         return appError;
     }
 
-    if ([guestAppInfo[@"hideLiveContainer"] boolValue]) {
-        [LCSharedUtils cacheProcessEnvironmentPaths];
-        unsetenv("LC_HOME_PATH");
-        unsetenv("LP_HOME_PATH");
-        unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
-        unsetenv("DYLD_INSERT_LIBRARIES");
-    }
-
     // Go!
     NSLog(@"[LCBootstrap] jumping to main %p", appMain);
     int ret;
@@ -1695,16 +736,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     return [NSString stringWithFormat:@"App returned from its main function with code %d.", ret];
 }
 
-__attribute__((visibility("default")))
-void LCRebindGlobalSymbol(void *replacee, void *replacement) {
-    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, replacee, replacement, nil);
-}
-
 static void exceptionHandler(NSException *exception) {
-    void (*recordDebugException)(NSException *) = (void (*)(NSException *))dlsym(RTLD_DEFAULT, "LCDebugAgentRecordUncaughtException");
-    if (recordDebugException) {
-        recordDebugException(exception);
-    }
     NSString *error = [NSString stringWithFormat:@"%@\nCall stack: %@", exception.reason, exception.callStackSymbols];
     if(isLiveProcess) {
         NSExtensionContext *context = [NSClassFromString(@"LiveProcessHandler") extensionContext];
@@ -1722,15 +754,7 @@ int LiveContainerMain(int argc, char *argv[]) {
     lcAppUrlScheme = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
     lcAppGroupPath = [[NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[NSClassFromString(@"LCSharedUtils") appGroupID]] path];
     isLiveProcess = [lcAppUrlScheme isEqualToString:@"liveprocess"];
-    // As early as possible, before any tweak/hook installation below, so
-    // nothing gets missed -- see LCDebugLog.h.
-    LCDebugLogInstall(isLiveProcess ? @"guest" : @"host");
-    const char *processHome = getenv("HOME");
-    if(processHome != NULL && processHome[0] != '\0') {
-        setenv("LC_HOME_PATH", processHome, 0);
-    } else {
-        NSLog(@"[LCBootstrap] HOME is not set; LC_HOME_PATH was not initialized");
-    }
+    setenv("LC_HOME_PATH", getenv("HOME"), 0);
 
     NSString *selectedApp = [lcUserDefaults stringForKey:@"selected"];
     NSString *selectedContainer = [lcUserDefaults stringForKey:@"selectedContainer"];
@@ -1767,40 +791,27 @@ int LiveContainerMain(int argc, char *argv[]) {
     
     // we put all files in app group after fixing 0xdead10cc. This call is here in case user upgraded lc with app's data in private Library/SharedDocuments
     [LCSharedUtils moveSharedAppFolderBack];
-
-    if(!isLiveProcess) {
-        NSString *homePath = LCValidatedHomePath();
-        if(homePath) {
-            LCBackupPolicy policy = [LCBackupPolicyManager policyFromUserDefaults:lcSharedDefaults];
-            [LCBackupPolicyManager applyPolicy:policy
-                                     toHomeURL:[NSURL fileURLWithPath:homePath isDirectory:YES]
-                                   appGroupURL:[LCSharedUtils appGroupPath]];
-        }
-    }
     
     if(lastLaunchDataUUID) {
         NSString* lastLaunchType = [lcUserDefaults objectForKey:@"lastLaunchType"];
-        NSString* preferencesTo = nil;
+        NSString* preferencesTo;
         if([lastLaunchType isEqualToString:@"Shared"]) {
             preferencesTo = [LCSharedUtils.appGroupPath.path stringByAppendingPathComponent:[NSString stringWithFormat:@"LiveContainer/Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
         } else {
-            NSString *homePath = LCValidatedHomePath();
-            if(homePath) {
-                NSString *docPath = [homePath stringByAppendingPathComponent:@"Documents"];
-                preferencesTo = [docPath stringByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
-            }
+            NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
+            preferencesTo = [docPath stringByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
         }
         // recover preferences
         // this is not needed anymore, it's here for backward competability
-        if(preferencesTo) {
-            [LCSharedUtils dumpPreferenceToPath:preferencesTo dataUUID:lastLaunchDataUUID];
-        }
+        [LCSharedUtils dumpPreferenceToPath:preferencesTo dataUUID:lastLaunchDataUUID];
         if(!isLiveProcess) {
             [lcUserDefaults removeObjectForKey:@"lastLaunchDataUUID"];
             [lcUserDefaults removeObjectForKey:@"lastLaunchType"];
         }
     }
-
+    // in case some weird apps remove the tmp folder
+    [NSFileManager.defaultManager createDirectoryAtPath:@(getenv("TMPDIR")) withIntermediateDirectories:YES attributes:nil error:nil];
+    
     if([selectedApp isEqualToString:@"ui"]) {
         selectedApp = nil;
         [lcUserDefaults removeObjectForKey:@"selected"];
@@ -1848,11 +859,7 @@ int LiveContainerMain(int argc, char *argv[]) {
             }
             
             NSURL* url = [NSURL URLWithString:urlStr];
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            BOOL canOpen = [[NSClassFromString(@"UIApplication") sharedApplication] canOpenURL:url];
-#pragma clang diagnostic pop
-            if(canOpen){
+            if([[NSClassFromString(@"UIApplication") sharedApplication] canOpenURL:url]){
                 [[NSClassFromString(@"UIApplication") sharedApplication] openURL:url options:@{} completionHandler:nil];
                 
                 NSString *launchUrl = [lcUserDefaults stringForKey:@"launchAppUrlScheme"];
@@ -1863,16 +870,11 @@ int LiveContainerMain(int argc, char *argv[]) {
                     // Base64 encode the data
                     NSData *data = [launchUrl dataUsingEncoding:NSUTF8StringEncoding];
                     NSString *encodedUrl = [data base64EncodedStringWithOptions:0];
-
-                    NSURL *url = [NSURL URLWithString:launchUrl];
-                NSString *scheme = url.scheme.lowercaseString;
-                if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
-                    LCDispatchLaunchURL(launchUrl);
-                    return;
-                }
-
+                    
                     NSString* finalUrl = [NSString stringWithFormat:@"%@://open-url?url=%@", runningLC, encodedUrl];
-                    LCDispatchLaunchURL(finalUrl);
+                    NSURL* url = [NSURL URLWithString: finalUrl];
+                    
+                    [[NSClassFromString(@"UIApplication") sharedApplication] openURL:url options:@{} completionHandler:nil];
 
                 }
             }
@@ -1933,7 +935,7 @@ int LiveContainerMain(int argc, char *argv[]) {
     NSCAssert(LiveContainerSwiftUIHandle, @"%s", dlerror());
     
     if(sideStoreExist) {
-        (void)dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
+        void* sideStoreHandle = dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
     }
 
     if ([lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"]) {
@@ -1946,7 +948,6 @@ int LiveContainerMain(int argc, char *argv[]) {
             tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
         }
         setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
-    [LCSharedUtils cacheProcessEnvironmentPaths];
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
         extern void DyldHookLoadableIntoProcess(void);
         DyldHookLoadableIntoProcess();

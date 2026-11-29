@@ -1,53 +1,13 @@
-#ifndef LC_UTILS_H
-#define LC_UTILS_H
-
 #import <Foundation/Foundation.h>
 #include <mach-o/loader.h>
 #include <objc/runtime.h>
 #include <os/lock.h>
 #define PrivClass(name) ((Class)objc_lookUpClass(#name))
 
-void swizzleClassMethod(Class class, SEL originalAction, SEL swizzledAction);
-// Cross-class swizzling (adds method from class2 to class, then swizzles)
-void swizzle2(Class class, SEL originalAction, Class class2, SEL swizzledAction);
-
 const char **_CFGetProgname(void);
 const char **_CFGetProcessPath(void);
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);
 int csops_audittoken(pid_t pid, unsigned int ops, void * useraddr, size_t usersize, audit_token_t * token);
-#ifndef CS_OPS_STATUS
-#define CS_OPS_STATUS 0
-#endif
-#ifndef CS_VALID
-#define CS_VALID 0x00000001
-#endif
-#ifndef CS_ADHOC
-#define CS_ADHOC 0x00000002
-#endif
-#ifndef CS_GET_TASK_ALLOW
-#define CS_GET_TASK_ALLOW 0x00000004
-#endif
-#ifndef CS_INSTALLER
-#define CS_INSTALLER 0x00000008
-#endif
-#ifndef CS_HARD
-#define CS_HARD 0x00000100
-#endif
-#ifndef CS_KILL
-#define CS_KILL 0x00000200
-#endif
-#ifndef CS_RESTRICT
-#define CS_RESTRICT 0x00000800
-#endif
-#ifndef CS_ENFORCEMENT
-#define CS_ENFORCEMENT 0x00001000
-#endif
-#ifndef CS_REQUIRE_LV
-#define CS_REQUIRE_LV 0x00002000
-#endif
-#ifndef CS_PLATFORM_BINARY
-#define CS_PLATFORM_BINARY 0x04000000
-#endif
 #define CS_DEBUGGED 0x10000000
 int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 void os_unfair_recursive_lock_lock_with_options(void* lock, uint32_t options);
@@ -62,19 +22,23 @@ kern_return_t builtin_vm_protect(mach_port_name_t task, mach_vm_address_t addres
 void *jitless_hook_dlopen(const char *path, int mode);
 
 uint64_t aarch64_get_tbnz_jump_address(uint32_t instruction, uint64_t pc);
-uint64_t aarch64_get_tbz_or_tbnz_jump_address(uint32_t instruction, uint64_t pc);
 uint64_t aarch64_emulate_adrp(uint32_t instruction, uint64_t pc);
 bool aarch64_emulate_add_imm(uint32_t instruction, uint32_t *dst, uint32_t *src, uint32_t *imm);
 uint64_t aarch64_emulate_adrp_add(uint32_t instruction, uint32_t addInstruction, uint64_t pc);
 uint64_t aarch64_emulate_adrp_ldr(uint32_t instruction, uint32_t ldrInstruction, uint64_t pc);
 
-void swizzle(Class class, SEL originalAction, SEL swizzledAction);
+static inline void swizzle(Class class, SEL originalAction, SEL swizzledAction) {
+    method_exchangeImplementations(class_getInstanceMethod(class, originalAction), class_getInstanceMethod(class, swizzledAction));
+}
+
+static inline void swizzleClassMethod(Class class, SEL originalAction, SEL swizzledAction) {
+    method_exchangeImplementations(class_getClassMethod(class, originalAction), class_getClassMethod(class, swizzledAction));
+}
 
 @interface NSUserDefaults(LiveContainer)
 + (instancetype)lcUserDefaults;
 + (instancetype)lcSharedDefaults;
 + (NSString *)lcAppGroupPath;
-+ (NSString *)lcAppIdentityToken;
 + (NSString *)lcAppUrlScheme;
 + (NSBundle *)lcMainBundle;
 + (NSDictionary *)guestAppInfo;
@@ -90,5 +54,3 @@ void swizzle(Class class, SEL originalAction, SEL swizzledAction);
 @interface NSDictionary(lc)
 - (BOOL)writeBinToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
 @end
-
-#endif /* LC_UTILS_H */

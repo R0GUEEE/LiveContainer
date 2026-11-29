@@ -10,28 +10,6 @@ static uint32_t rnd32(uint32_t v, uint32_t r) {
     return (v + r) & ~r;
 }
 
-static uint32_t get_chained_fixups_seg_count(void *macho, struct linkedit_data_command *fixups) {
-    printf("[*] Found DYLD_CHAINED_FIXUPS!\n");
-    
-    if (fixups->dataoff == 0 || fixups->datasize < sizeof(struct dyld_chained_fixups_header)) {
-        printf("\t\t[!] Invalid chained fixups payload\n");
-        return 0;
-    }
-    
-    off_t fixups_offset = fixups->dataoff;
-    struct dyld_chained_fixups_header *header = (struct dyld_chained_fixups_header *)(macho+fixups_offset);
-    
-    if (header->starts_offset == 0 || header->starts_offset + sizeof(struct dyld_chained_starts_in_image) > fixups->datasize) {
-        printf("\t\t[!] No chained starts to patch\n");
-        return 0;
-    }
-    
-    off_t starts_offset = fixups_offset + header->starts_offset;
-    uint32_t *seg_count = (uint32_t *)(macho+starts_offset);
-
-    return *seg_count;
-}
-
 struct dyld_all_image_infos *_alt_dyld_get_all_image_infos(void) {
     static struct dyld_all_image_infos *result;
     if (result) {
@@ -53,34 +31,34 @@ struct dyld_all_image_infos *_alt_dyld_get_all_image_infos(void) {
     return result;
 }
 
-// static void insertDylibCommand(uint32_t cmd, const char *path, struct mach_header_64 *header) {
-//     const char *name = cmd==LC_ID_DYLIB ? basename((char *)path) : path;
-//     struct dylib_command *dylib;
-//     size_t cmdsize = sizeof(struct dylib_command) + rnd32((uint32_t)strlen(name) + 1, 8);
-//     if (cmd == LC_ID_DYLIB) {
-//         // Make this the first load command on the list (like dylibify does), or some UE3 games may break
-//         dylib = (struct dylib_command *)(sizeof(struct mach_header_64) + (uintptr_t)header);
-//         memmove((void *)((uintptr_t)dylib + cmdsize), (void *)dylib, header->sizeofcmds);
-//         bzero(dylib, cmdsize);
-//     } else {
-//         dylib = (struct dylib_command *)(sizeof(struct mach_header_64) + (void *)header+header->sizeofcmds);
-//     }
-//     dylib->cmd = cmd;
-//     dylib->cmdsize = cmdsize;
-//     dylib->dylib.name.offset = sizeof(struct dylib_command);
-//     dylib->dylib.compatibility_version = 0x10000;
-//     dylib->dylib.current_version = 0x10000;
-//     dylib->dylib.timestamp = 2;
-//     strncpy((void *)dylib + dylib->dylib.name.offset, name, strlen(name));
-//     header->ncmds++;
-//     header->sizeofcmds += dylib->cmdsize;
-// }
+static uint32_t get_chained_fixups_seg_count(void *macho, struct linkedit_data_command *fixups) {
+    printf("[*] Found DYLD_CHAINED_FIXUPS!\n");
+    
+    if (fixups->dataoff == 0 || fixups->datasize < sizeof(struct dyld_chained_fixups_header)) {
+        printf("\t\t[!] Invalid chained fixups payload\n");
+        return 0;
+    }
+    
+    off_t fixups_offset = fixups->dataoff;
+    struct dyld_chained_fixups_header *header = (struct dyld_chained_fixups_header *)(macho+fixups_offset);
+    
+    if (header->starts_offset == 0 || header->starts_offset + sizeof(struct dyld_chained_starts_in_image) > fixups->datasize) {
+        printf("\t\t[!] No chained starts to patch\n");
+
+        return 0;
+    }
+    
+    off_t starts_offset = fixups_offset + header->starts_offset;
+    uint32_t *seg_count = (uint32_t *)(macho+starts_offset);
+
+    return *seg_count;
+}
+
+
 static void insertDylibCommand(uint32_t cmd, const char *path, struct mach_header_64 *header) {
     const char *name = cmd==LC_ID_DYLIB ? basename((char *)path) : path;
     struct dylib_command *dylib;
-    size_t nameLen = strlen(name) + 1; // +1 for null terminator
-    size_t cmdsize = sizeof(struct dylib_command) + rnd32((uint32_t)nameLen, 8);
-    
+    size_t cmdsize = sizeof(struct dylib_command) + rnd32((uint32_t)strlen(name) + 1, 8);
     if (cmd == LC_ID_DYLIB) {
         // Make this the first load command on the list (like dylibify does), or some UE3 games may break
         dylib = (struct dylib_command *)(sizeof(struct mach_header_64) + (uintptr_t)header);
@@ -88,21 +66,14 @@ static void insertDylibCommand(uint32_t cmd, const char *path, struct mach_heade
         bzero(dylib, cmdsize);
     } else {
         dylib = (struct dylib_command *)(sizeof(struct mach_header_64) + (void *)header+header->sizeofcmds);
-        bzero(dylib, cmdsize); // Zero out the new command
     }
-    
     dylib->cmd = cmd;
     dylib->cmdsize = cmdsize;
     dylib->dylib.name.offset = sizeof(struct dylib_command);
     dylib->dylib.compatibility_version = 0x10000;
     dylib->dylib.current_version = 0x10000;
     dylib->dylib.timestamp = 2;
-    
-    // Safe string copying with proper null termination
-    char *pathDest = (void *)dylib + dylib->dylib.name.offset;
-    size_t stringSpaceAvailable = cmdsize - sizeof(struct dylib_command);
-    strlcpy(pathDest, name, stringSpaceAvailable);
-    
+    strncpy((void *)dylib + dylib->dylib.name.offset, name, strlen(name));
     header->ncmds++;
     header->sizeofcmds += dylib->cmdsize;
 }
@@ -117,81 +88,18 @@ static void replaceDylinkerWithIDDylibCommand(struct dylinker_command* dylinkerC
     newDylibCommand->dylib.current_version = 0x10000;
     newDylibCommand->dylib.timestamp = 2;
     uint32_t nameSize = size - sizeof(struct dylib_command);
+    // we only have 8 bytes to use
     const char* name = basename((char *)path);
-    bzero((void *)newDylibCommand + newDylibCommand->dylib.name.offset, nameSize);
-    strlcpy((char *)newDylibCommand + newDylibCommand->dylib.name.offset, name, nameSize);
-}
-
-static bool lcHasRPathCommand(struct mach_header_64 *header, const char *path) {
-    if (!header || !path) {
-        return false;
-    }
-    uintptr_t cursor = (uintptr_t)header + sizeof(struct mach_header_64);
-    uintptr_t end = cursor + header->sizeofcmds;
-    for (uint32_t i = 0; i < header->ncmds && cursor < end; i++) {
-        struct load_command *cmd = (struct load_command *)cursor;
-        if (cmd->cmdsize == 0) {
-            break;
-        }
-        if (cmd->cmd == LC_RPATH) {
-            struct rpath_command *rpath = (struct rpath_command *)cmd;
-            const char *existing = (const char *)cmd + rpath->path.offset;
-            if (strncmp(existing, path, cmd->cmdsize - rpath->path.offset) == 0) {
-                return true;
-            }
-        }
-        cursor += cmd->cmdsize;
-    }
-    return false;
-}
-
-// Lowest section file offset — the point beyond which the load commands can no
-// longer grow without overwriting section data. UINT32_MAX when no sections.
-static uint32_t lcMinHeaderDataOffset(struct mach_header_64 *header) {
-    if (!header) {
-        return UINT32_MAX;
-    }
-    uintptr_t cursor = (uintptr_t)header + sizeof(struct mach_header_64);
-    uintptr_t end = cursor + header->sizeofcmds;
-    uint32_t min = UINT32_MAX;
-    for (uint32_t i = 0; i < header->ncmds && cursor < end; i++) {
-        struct load_command *cmd = (struct load_command *)cursor;
-        if (cmd->cmdsize == 0) {
-            break;
-        }
-        if (cmd->cmd == LC_SEGMENT_64) {
-            struct segment_command_64 *seg = (struct segment_command_64 *)cmd;
-            struct section_64 *sections = (struct section_64 *)(seg + 1);
-            for (uint32_t s = 0; s < seg->nsects; s++) {
-                if (sections[s].offset < min) {
-                    min = sections[s].offset;
-                }
-            }
-        }
-        cursor += cmd->cmdsize;
-    }
-    return min;
+    strncpy((void *)newDylibCommand + newDylibCommand->dylib.name.offset, name, nameSize);
+    *((char *)newDylibCommand + newDylibCommand->dylib.name.offset + nameSize - 1) = 0;
 }
 
 static void insertRPathCommand(const char *path, struct mach_header_64 *header) {
-    if (!path || !header || header->magic != MH_MAGIC_64) {
-        return;
-    }
-    if (lcHasRPathCommand(header, path)) {
-        return;
-    }
-    size_t cmdsize = sizeof(struct rpath_command) + rnd32((uint32_t)strlen(path) + 1, 8);
-    uint32_t minDataOffset = lcMinHeaderDataOffset(header);
-    size_t currentEnd = sizeof(struct mach_header_64) + header->sizeofcmds;
-    if (minDataOffset == UINT32_MAX || currentEnd > minDataOffset || (minDataOffset - currentEnd) < cmdsize) {
-        return;
-    }
-    struct rpath_command *rpath = (struct rpath_command *)((uintptr_t)header + currentEnd);
-    bzero(rpath, cmdsize);
+    struct rpath_command *rpath = (struct rpath_command *)(sizeof(struct mach_header_64) + (void *)header+header->sizeofcmds);
     rpath->cmd = LC_RPATH;
-    rpath->cmdsize = (uint32_t)cmdsize;
+    rpath->cmdsize = sizeof(struct rpath_command) + rnd32((uint32_t)strlen(path) + 1, 8);
     rpath->path.offset = sizeof(struct rpath_command);
-    strlcpy((char *)rpath + rpath->path.offset, path, cmdsize - rpath->path.offset);
+    strncpy((void *)rpath + rpath->path.offset, path, strlen(path));
     header->ncmds++;
     header->sizeofcmds += rpath->cmdsize;
 }
@@ -199,16 +107,6 @@ static void insertRPathCommand(const char *path, struct mach_header_64 *header) 
 void LCPatchAddRPath(const char *path, struct mach_header_64 *header) {
     insertRPathCommand("@executable_path/../../Tweaks", header);
     insertRPathCommand("@loader_path", header);
-    // Lets a tweak's "@rpath/Foo.framework/Foo" find Foo.framework even when it was
-    // installed by a *different* deb-imported tweak (each deb-imported tweak's own
-    // resources live nested under its own subfolder, e.g. Tweaks/OtherTweak/Library/
-    // Frameworks/Foo.framework, which the plain "Tweaks" rpath above can't see into).
-    // DebImporter.swift maintains <destination>/.lc_shared_jbroot as a flat mirror --
-    // symlinks keyed by each resource's original absolute path -- of every framework/
-    // dylib across every currently-imported tweak in that same folder, rebuilt each time
-    // any tweak is (re)imported. See DebImporter.swift's rebuildSharedJbroot for the
-    // corresponding write side.
-    insertRPathCommand("@executable_path/../../Tweaks/.lc_shared_jbroot", header);
 }
 
 int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInject) {
@@ -297,46 +195,15 @@ int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInj
         }
     }
 
-    // if (dylibLoaderCommand) {
-    //     dylibLoaderCommand->cmd = doInject ? LC_LOAD_DYLIB : 0x114514;
-    //     strcpy((void *)dylibLoaderCommand + dylibLoaderCommand->dylib.name.offset, doInject ? tweakLoaderPath : libCppPath);
-    // } else  {
-    //     if (freeLoadCommandCountLeft >= tweakLoaderLoadDylibCmdSize) {
-    //         freeLoadCommandCountLeft -= tweakLoaderLoadDylibCmdSize;
-    //         insertDylibCommand(doInject ? LC_LOAD_DYLIB : 0x114514, doInject ? tweakLoaderPath : libCppPath, header);
-    //     } else {
-    //         // Not enough free space of injection tweak loader!
-    //         ans |= PATCH_EXEC_RESULT_NO_SPACE_FOR_TWEAKLOADER;
-    //     }
-    // }
     if (dylibLoaderCommand) {
         dylibLoaderCommand->cmd = doInject ? LC_LOAD_DYLIB : 0x114514;
-        
-        // Calculate available space for the path
-        size_t availableSpace = dylibLoaderCommand->cmdsize - dylibLoaderCommand->dylib.name.offset;
-        const char *newPath = doInject ? tweakLoaderPath : libCppPath;
-        size_t newPathLen = strlen(newPath) + 1; // +1 for null terminator
-        
-        if (newPathLen <= availableSpace) {
-            // Safe to copy the new path
-            strlcpy((void *)dylibLoaderCommand + dylibLoaderCommand->dylib.name.offset, newPath, availableSpace);
+        strcpy((void *)dylibLoaderCommand + dylibLoaderCommand->dylib.name.offset, doInject ? tweakLoaderPath : libCppPath);
+    } else  {
+        if (freeLoadCommandCountLeft >= tweakLoaderLoadDylibCmdSize) {
+            freeLoadCommandCountLeft -= tweakLoaderLoadDylibCmdSize;
+            insertDylibCommand(doInject ? LC_LOAD_DYLIB : 0x114514, doInject ? tweakLoaderPath : libCppPath, header);
         } else {
-            // Not enough space - this shouldn't happen with the existing commands, but let's be safe
-            NSLog(@"[LC] ERROR: New path too long for existing dylib command space");
-            ans |= PATCH_EXEC_RESULT_NO_SPACE_FOR_TWEAKLOADER;
-        }
-    } else {
-        // Calculate required space more accurately
-        const char *pathToUse = doInject ? tweakLoaderPath : libCppPath;
-        size_t pathLen = strlen(pathToUse) + 1;
-        size_t requiredCmdSize = sizeof(struct dylib_command) + rnd32((uint32_t)pathLen, 8);
-        
-        if (freeLoadCommandCountLeft >= requiredCmdSize) {
-            freeLoadCommandCountLeft -= requiredCmdSize;
-            insertDylibCommand(doInject ? LC_LOAD_DYLIB : 0x114514, pathToUse, header);
-        } else {
-            // Not enough free space for injection tweak loader!
-            NSLog(@"[LC] ERROR: Not enough space for TweakLoader injection (need %zu, have %ld)", requiredCmdSize, freeLoadCommandCountLeft);
+            // Not enough free space of injection tweak loader!
             ans |= PATCH_EXEC_RESULT_NO_SPACE_FOR_TWEAKLOADER;
         }
     }
@@ -373,27 +240,12 @@ int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInj
 }
 
 NSString *LCParseMachO(const char *path, bool readOnly, LCParseMachOCallback callback) {
-    NSString *error = nil;
     int fd = open(path, readOnly ? O_RDONLY : O_RDWR, (mode_t)readOnly ? 0400 : 0600);
-    if (fd < 0) {
-        return [NSString stringWithFormat:@"Failed to open %s: %s", path, strerror(errno)];
-    }
-
-    struct stat s = {0};
-    if (fstat(fd, &s) != 0) {
-        error = [NSString stringWithFormat:@"Failed to stat %s: %s", path, strerror(errno)];
-        goto cleanup_fd;
-    }
-
-    if (s.st_size < sizeof(uint32_t)) {
-        error = @"Not a Mach-O file";
-        goto cleanup_fd;
-    }
-
+    struct stat s;
+    fstat(fd, &s);
     void *map = mmap(NULL, s.st_size, readOnly ? PROT_READ : (PROT_READ | PROT_WRITE), readOnly ? MAP_PRIVATE : MAP_SHARED, fd, 0);
     if (map == MAP_FAILED) {
-        error = [NSString stringWithFormat:@"Failed to map %s: %s", path, strerror(errno)];
-        goto cleanup_fd;
+        return [NSString stringWithFormat:@"Failed to map %s: %s", path, strerror(errno)];
     }
 
     uint32_t magic = *(uint32_t *)map;
@@ -411,19 +263,13 @@ NSString *LCParseMachO(const char *path, bool readOnly, LCParseMachOCallback cal
     } else if (magic == MH_MAGIC_64 || magic == MH_MAGIC) {
         callback(path, (struct mach_header_64 *)map, fd, map);
     } else {
-        error = @"Not a Mach-O file";
-        goto cleanup_map;
+        return @"Not a Mach-O file";
     }
 
-    if (!readOnly && msync(map, s.st_size, MS_SYNC) != 0) {
-        error = [NSString stringWithFormat:@"Failed to sync %s: %s", path, strerror(errno)];
-    }
-
-cleanup_map:
+    msync(map, s.st_size, MS_SYNC);
     munmap(map, s.st_size);
-cleanup_fd:
     close(fd);
-    return error;
+    return nil;
 }
 
 NSString *LCPatchMachOFixupARM64eSlice(const char *path) {
@@ -432,10 +278,7 @@ NSString *LCPatchMachOFixupARM64eSlice(const char *path) {
         return [NSString stringWithFormat:@"Failed to open %s: %s", path, strerror(errno)];
     }
     struct stat s = {0};
-    if (fstat(fd, &s) != 0) {
-        close(fd);
-        return [NSString stringWithFormat:@"Failed to stat %s: %s", path, strerror(errno)];
-    }
+    fstat(fd, &s);
     void *map = mmap(NULL, s.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if(map == MAP_FAILED) {
         close(fd);
@@ -458,11 +301,7 @@ NSString *LCPatchMachOFixupARM64eSlice(const char *path) {
         }
     }
 
-    if (msync(map, s.st_size, MS_SYNC) != 0) {
-        munmap(map, s.st_size);
-        close(fd);
-        return [NSString stringWithFormat:@"Failed to sync %s: %s", path, strerror(errno)];
-    }
+    msync(map, s.st_size, MS_SYNC);
     munmap(map, s.st_size);
     close(fd);
     return nil;
@@ -531,9 +370,6 @@ bool LCIsMachOEncrypted(struct mach_header_64 *header) {
     return NO;
 }
 
-mach_header_u *LCGetLoadedImageHeader(int i0, const char* name);
-void *getDyldBase(void);
-
 uint64_t LCFindSymbolOffset(const char *basePath, const char *symbol) {
 #if !TARGET_OS_SIMULATOR
     const char *path = basePath;
@@ -542,22 +378,11 @@ uint64_t LCFindSymbolOffset(const char *basePath, const char *symbol) {
     const char *rootPath = getenv("DYLD_ROOT_PATH") ?: "";
     snprintf(path, sizeof(path), "%s%s", rootPath, basePath);
 #endif
-    struct mach_header_64 *loadedHeader = (strcmp(basePath, "/usr/lib/dyld") == 0)
-        ? (struct mach_header_64 *)getDyldBase()
-        : (struct mach_header_64 *)LCGetLoadedImageHeader(0, basePath);
-    const uint8_t *targetUUID = loadedHeader ? LCGetMachOUUID(loadedHeader) : NULL;
-
     __block uint64_t offset = 0;
     LCParseMachO(path, true, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr) {
-        if (offset != 0 || header->cputype != CPU_TYPE_ARM64) return;
-        if (targetUUID) {
-            const uint8_t *sliceUUID = LCGetMachOUUID(header);
-            if (sliceUUID && memcmp(sliceUUID, targetUUID, 16) != 0) {
-                return;
-            }
-        }
+        if(header->cputype != CPU_TYPE_ARM64) return;
         void *result = litehook_find_symbol_file(header, symbol);
-        if (result) {
+        if(result) {
             offset = (uint64_t)result - (uint64_t)header;
         }
     });
@@ -566,18 +391,10 @@ uint64_t LCFindSymbolOffset(const char *basePath, const char *symbol) {
 }
 
 mach_header_u *LCGetLoadedImageHeader(int i0, const char* name) {
-    if(!name) {
-        return NULL;
-    }
-    size_t nameLen = strlen(name);
     for(uint32_t i = i0; i < _dyld_image_count(); ++i) {
         const char* imgName = _dyld_get_image_name(i);
-        if(!imgName) {
-            continue;
-        }
-        size_t imgLen = strlen(imgName);
-        // cover simulator path as well without unsigned underflow
-        if(imgLen >= nameLen && strcmp(imgName + (imgLen - nameLen), name) == 0) {
+        // cover simulator path aswell
+        if(imgName && strcmp(imgName + (strlen(imgName) - strlen(name)), name) == 0) {
             return (struct mach_header_64*)_dyld_get_image_header(i);
         }
     }
@@ -668,22 +485,13 @@ NSString* getEntitlementXML(struct mach_header_64* header, void** entitlementXML
     if(!codeSignCommand) {
         return @"Unable to find LC_CODE_SIGNATURE command.";
     }
-    uint32_t dataSize = codeSignCommand->datasize;
-    if (dataSize < sizeof(struct ui_CS_SuperBlob)) {
-        return @"CodeSign superblob truncated.";
-    }
     struct ui_CS_SuperBlob* blob = (void*)header + codeSignCommand->dataoff;
     if(blob->magic != OSSwapInt32(0xfade0cc0)) {
         return [NSString stringWithFormat:@"CodeSign blob magic mismatch %8x.", blob->magic];
     }
-    uint32_t blobCount = OSSwapInt32(blob->count);
-    uint32_t maxBlobs = (dataSize - (uint32_t)sizeof(struct ui_CS_SuperBlob)) / (uint32_t)sizeof(struct ui_CS_BlobIndex);
-    if (blobCount > maxBlobs) {
-        return @"CodeSign blob index count out of bounds.";
-    }
     struct ui_CS_BlobIndex* entitlementBlobIndex = 0;
     struct ui_CS_BlobIndex* nowIndex = (void*)blob + sizeof(struct ui_CS_SuperBlob);
-    for(uint32_t i = 0; i < blobCount; i++) {
+    for(int i = 0; i < OSSwapInt32(blob->count); i++) {
         if(OSSwapInt32(nowIndex->type) == 5) {
             entitlementBlobIndex = nowIndex;
             break;
@@ -693,19 +501,11 @@ NSString* getEntitlementXML(struct mach_header_64* header, void** entitlementXML
     if(entitlementBlobIndex == 0) {
         return @"[LC] entitlement blob index not found.";
     }
-    uint32_t entOffset = OSSwapInt32(entitlementBlobIndex->offset);
-    if (entOffset > dataSize || dataSize - entOffset < sizeof(struct ui_CS_blob)) {
-        return @"Entitlement blob offset out of bounds.";
-    }
-    struct ui_CS_blob* entitlementBlob = (void*)blob + entOffset;
+    struct ui_CS_blob* entitlementBlob = (void*)blob + OSSwapInt32(entitlementBlobIndex->offset);
     if(entitlementBlob->magic != OSSwapInt32(0xfade7171)) {
-        return [NSString stringWithFormat:@"EntitlementBlob magic mismatch %8x.", entitlementBlob->magic];
-    }
-    uint32_t entLength = OSSwapInt32(entitlementBlob->length);
-    if (entLength < sizeof(struct ui_CS_blob) || entLength > dataSize - entOffset) {
-        return @"Entitlement blob length out of bounds.";
-    }
-    uint32_t xmlLength = entLength - (uint32_t)sizeof(struct ui_CS_blob);
+        return [NSString stringWithFormat:@"EntitlementBlob magic mismatch %8x.", blob->magic];
+    };
+    int32_t xmlLength = OSSwapInt32(entitlementBlob->length) - sizeof(struct ui_CS_blob);
     void* xmlPtr = (void*)entitlementBlob + sizeof(struct ui_CS_blob);
     
     if(entitlementXMLPtrOut) {
@@ -713,10 +513,7 @@ NSString* getEntitlementXML(struct mach_header_64* header, void** entitlementXML
     }
 
     // entitlement xml in executable don't have \0 so we have to copy it first
-    char* xmlString = malloc((size_t)xmlLength + 1);
-    if (!xmlString) {
-        return @"Out of memory allocating entitlement XML.";
-    }
+    char* xmlString = malloc(xmlLength + 1);
     memcpy(xmlString, xmlPtr, xmlLength);
     xmlString[xmlLength] = 0;
 
