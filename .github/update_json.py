@@ -219,7 +219,7 @@ This is a nightly release [created automatically with GitHub Actions workflow]({
     data["news"] = []
 
     try:
-        with open(json_file, "w") as file:
+        with open(json_path, "w") as file:
             json.dump(data, file, indent=2)
         print("JSON file updated successfully.")
     except IOError as e:
