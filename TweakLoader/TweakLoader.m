@@ -14,10 +14,9 @@
  * from C sources (main.c, litehook.c, utils.m) — the livehook variant from
  * LiveContainer's CydiaSubstrate replacement, not the newer Objective-C
  * tweak-injection dylib. Every symbol used here is declared by the sources the
- * target actually compiles, so it links without any Swift-only pieces.
+ * target actually compiles (litehook + utils.m only — no Swift-side API), so it
+ * links without anything outside this target.
  */
-
-extern void init_hook(void);
 
 static void LCPresentError(NSString *text) {
     NSLog(@"[TweakLoader] %@", text);
@@ -99,10 +98,6 @@ static void LCLoadTweaksInFolder(NSString *folder, NSMutableArray *errors) {
 __attribute__((constructor))
 static void TweakLoaderInit(void) {
     @autoreleasepool {
-        // Install the kernel/libsystem shims livehook relies on. init_hook() is
-        // idempotent and lives in utils.m of this same target.
-        init_hook();
-
         const char *globalFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
         const char *globalPathC = getenv("LC_GLOBAL_TWEAKS_PATH");
         const char *containerPathC = getenv("LC_CONTAINER_TWEAK_PATH");
