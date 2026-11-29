@@ -668,6 +668,16 @@ uint32_t hook_dyld_get_program_sdk_version(void* dyldApiInstancePtr) {
     return guestAppSdkVersion;
 }
 
+// PAC strip without a signature check (arm64e function pointers resolve to a
+// non-executable head when taken straight from memory).
+static void *lcStripPtr(void *ptr) {
+#if __has_feature(ptrauth_calls)
+    return (void *)ptrauth_strip(ptr, ptrauth_key_function_pointer);
+#else
+    return ptr;
+#endif
+}
+
 bool performHookDyldApi(const char* functionName, uint32_t adrpOffset, void** origFunction, void* hookFunction) {
     if (!functionName || !origFunction || !hookFunction) {
         return false;
@@ -2226,6 +2236,7 @@ void *dlopen_nolock(const char *path, int mode) {
 
     void *result = NULL;
     BOOL previousIgnore = gIgnoreDyldRecursiveLockOnThisThread;
+    int prevTidToIgnore = tidToIgnore;
 
     const char *libdyldPath = "/usr/lib/system/libdyld.dylib";
     mach_header_u *libdyldHeader = LCGetLoadedImageHeader(0, libdyldPath);
