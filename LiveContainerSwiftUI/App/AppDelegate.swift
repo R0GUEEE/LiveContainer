@@ -9,8 +9,8 @@ import Intents
         UserDefaults.standard.removeObject(forKey: "LCNeedToAcquireJIT")
         
         NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                // Fix launching app if user opens JIT waiting dialog and kills the app. Won't trigger normally.
+            // Fix launching app if user opens JIT waiting dialog and kills the app. Won't trigger normally.
+            Task { @MainActor in
                 if DataManager.shared.model.isJITModalOpen && !UserDefaults.standard.bool(forKey: "LCKeepSelectedWhenQuit") {
                     UserDefaults.standard.removeObject(forKey: "selected")
                     UserDefaults.standard.removeObject(forKey: "selectedContainer")

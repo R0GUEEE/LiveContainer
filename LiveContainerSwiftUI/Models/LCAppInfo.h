@@ -223,4 +223,11 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (long long)autoCleanBytesSavedInLastDays:(NSInteger)days;
 - (long long)lastAutoCleanBytesSaved;
 - (void)resetAutoCleanStats;
+
+// Update tracking — implemented in LCAppInfo.m, were missing from this header
+@property (nonatomic, copy, nullable) NSString *sourceURL;
+@property (nonatomic, copy, nullable) NSString *installedSourceVersion;
+@property (nonatomic, copy, nullable) NSString *installedSourceBuildVersion;
+@property bool debugModeEnabled;
+@property bool exportTweakSymbolsGlobally;
 @end

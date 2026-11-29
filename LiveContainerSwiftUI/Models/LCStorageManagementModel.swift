@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-struct LCAppStorageItem: Identifiable, Sendable {
+struct LCAppStorageItem: Identifiable {
     let id: UUID
 
     let appModel: LCAppModel
@@ -13,14 +13,14 @@ struct LCAppStorageItem: Identifiable, Sendable {
     let containerDetails: [LCAppStorageContainerItem]
 }
 
-struct LCAppStorageContainerItem: Identifiable, Sendable {
+struct LCAppStorageContainerItem: Identifiable {
     let id: UUID
     let name: String
     let size: Int64
     let isExternalContainer: Bool
 }
 
-struct LCStorageBreakdown: Sendable {
+struct LCStorageBreakdown {
     let totalSize: Int64
     let appBundleSize: Int64
     let containersSize: Int64
@@ -38,21 +38,6 @@ final class LCStorageManagementModel: ObservableObject {
     @Published var isCalculating = false
     @Published var errorInfo: String?
 
-    private struct ContainerSnapshot: Sendable {
-        let name: String
-        let url: URL
-        let bookmarkResolved: Bool
-        let isExternal: Bool
-    }
-
-    private struct AppSnapshot: Sendable {
-        let appModel: LCAppModel
-        let displayName: String
-        let bundlePath: String?
-        let isBuiltInSideStore: Bool
-        let containers: [ContainerSnapshot]
-    }
-
     func refresh(apps: [LCAppModel], hiddenApps: [LCAppModel]) async {
         guard !isCalculating else {
             return
@@ -63,36 +48,14 @@ final class LCStorageManagementModel: ObservableObject {
         errorInfo = nil
         breakdown = nil
 
-        var allApps = DataManager.shared.model.isHiddenAppUnlocked ? (apps + hiddenApps) : apps
-        if UserDefaults.sideStoreExist() {
-            allApps.append(LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared))
-        }
-
-        let snapshots = allApps.map { model in
-            AppSnapshot(
-                appModel: model,
-                displayName: model.displayName,
-                bundlePath: model.appInfo.bundlePath(),
-                isBuiltInSideStore: model.appInfo is BuiltInSideStoreAppInfo,
-                containers: model.uiContainers.map { container in
-                    ContainerSnapshot(
-                        name: container.name,
-                        url: container.containerURL,
-                        bookmarkResolved: container.bookmarkResolved,
-                        isExternal: container.storageBookMark != nil
-                    )
-                }
-            )
-        }
-
         do {
-            breakdown = try await Self.calculateBreakdown(from: snapshots)
+            breakdown = try await Self.calculateBreakdown(apps: apps, hiddenApps: hiddenApps)
         } catch {
             errorInfo = error.localizedDescription
         }
     }
 
-    private enum StorageCategory: Sendable {
+    private enum StorageCategory {
         case appBundle
         case containers
         case temporaryFiles
@@ -120,16 +83,21 @@ final class LCStorageManagementModel: ObservableObject {
         var sizesByCategory: [StorageCategory: Int64] = [:]
         
         let knownRoots = uniquePaths([LCPath.docPath, LCPath.lcGroupDocPath])
+        let bundleRoots = uniquePaths([LCPath.bundlePath, LCPath.lcGroupBundlePath])
+        let containerRoots = uniquePaths([LCPath.dataPath, LCPath.lcGroupDataPath])
         let appGroupRoots = uniquePaths([LCPath.appGroupPath, LCPath.lcGroupAppGroupPath])
         let tweakRoots = uniquePaths([LCPath.tweakPath, LCPath.lcGroupTweakPath])
         
         
         sizesByCategory[.appBundle] = 0
         sizesByCategory[.containers] = 0
-                
+        
+        var sideStoreContainerSize: Int64 = 0
         for appItem in appItems {
             if !(appItem.appModel.appInfo is BuiltInSideStoreAppInfo) {
                 sizesByCategory[.appBundle]! += appItem.bundleSize ?? 0
+            } else {
+                sideStoreContainerSize = appItem.containersSize
             }
             
             for containerDetail in appItem.containerDetails {
@@ -187,24 +155,24 @@ final class LCStorageManagementModel: ObservableObject {
     }
 
     nonisolated private static func calculateAppItem(
-        from input: AppSnapshot
+        from input: LCAppModel,
     ) async throws -> LCAppStorageItem {
         var containerDetails: [LCAppStorageContainerItem] = []
-        containerDetails.reserveCapacity(input.containers.count)
+        containerDetails.reserveCapacity(input.uiContainers.count)
 
         var containersSize: Int64 = 0
-        for container in input.containers {
+        for container in input.uiContainers {
             if container.bookmarkResolved {
-                let _ = container.url.startAccessingSecurityScopedResource()
+                let _ = container.containerURL.startAccessingSecurityScopedResource()
             }
             
-            let size = try await calculateSize(at: container.url)
+            let size = try await calculateSize(at: container.containerURL)
             
             if container.bookmarkResolved {
-                container.url.stopAccessingSecurityScopedResource()
+                container.containerURL.stopAccessingSecurityScopedResource()
             }
             
-            if !container.isExternal {
+            if container.storageBookMark == nil {
                 containersSize += size
             }
             containerDetails.append(
@@ -212,21 +180,21 @@ final class LCStorageManagementModel: ObservableObject {
                     id: UUID(),
                     name: container.name,
                     size: size,
-                    isExternalContainer: container.isExternal
+                    isExternalContainer: container.storageBookMark != nil
                 )
             )
         }
 
 
         let bundleSize: Int64?
-        if let bundlePath = input.bundlePath {
+        if let bundlePath = input.appInfo.bundlePath() {
             bundleSize = try await calculateSize(at: URL(fileURLWithPath: bundlePath))
         } else {
             bundleSize = nil
         }
         
         let totalSize: Int64
-        if input.isBuiltInSideStore {
+        if input.appInfo is BuiltInSideStoreAppInfo {
             totalSize = containersSize
         } else {
             totalSize = (bundleSize ?? 0) + containersSize
@@ -234,7 +202,7 @@ final class LCStorageManagementModel: ObservableObject {
 
         return LCAppStorageItem(
             id: UUID(),
-            appModel: input.appModel,
+            appModel: input,
             bundleSize: bundleSize,
             containersSize: containersSize,
             totalSize: totalSize,
@@ -243,30 +211,31 @@ final class LCStorageManagementModel: ObservableObject {
     }
 
     nonisolated private static func calculateAppItems(
-        from inputs: [AppSnapshot]
+        from inputs: [LCAppModel]
     ) async throws -> [LCAppStorageItem] {
-        var itemsWithNames: [(LCAppStorageItem, String)] = []
-        itemsWithNames.reserveCapacity(inputs.count)
+        var appItems: [LCAppStorageItem] = []
+        appItems.reserveCapacity(inputs.count)
 
-        try await withThrowingTaskGroup(of: (LCAppStorageItem, String).self) { group in
+        try await withThrowingTaskGroup(of: LCAppStorageItem.self) { group in
             for input in inputs {
-                let name = input.displayName
                 group.addTask(priority: .utility) {
-                    (try await calculateAppItem(from: input), name)
+                    try await calculateAppItem(
+                        from: input
+                    )
                 }
             }
 
-            for try await pair in group {
-                itemsWithNames.append(pair)
+            for try await item in group {
+                appItems.append(item)
             }
         }
 
-        return itemsWithNames.sorted {
-            if $0.0.totalSize == $1.0.totalSize {
-                return $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending
+        return appItems.sorted {
+            if $0.totalSize == $1.totalSize {
+                return ($0.appModel.displayName).localizedCaseInsensitiveCompare($1.appModel.displayName) == .orderedAscending
             }
-            return $0.0.totalSize > $1.0.totalSize
-        }.map(\.0)
+            return $0.totalSize > $1.totalSize
+        }
     }
 
     nonisolated private static func calculateCombinedSize(of urls: [URL]) async throws -> Int64 {
@@ -300,10 +269,39 @@ final class LCStorageManagementModel: ObservableObject {
         return uniqueURLs
     }
 
-
     nonisolated private static func calculateSize(at url: URL) async throws -> Int64 {
-        // Share one implementation with the per-app statistics so both screens
-        // use the same allocation rules and never follow symbolic links.
-        try await LCDiskSizeCalculator.directorySize(at: url)
+        let fileManager = FileManager.default
+        let resourceKeys: Set<URLResourceKey> = [
+            .isRegularFileKey,
+            .totalFileAllocatedSizeKey,
+            .fileAllocatedSizeKey,
+            .fileSizeKey
+        ]
+        guard let enumerator = fileManager.enumerator(
+            at: url,
+            includingPropertiesForKeys: Array(resourceKeys),
+            options: [],
+            errorHandler: nil
+        ) else {
+            return 0
+        }
+
+        var totalSize: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            try Task.checkCancellation()
+
+            let resourceValues = try fileURL.resourceValues(forKeys: resourceKeys)
+            guard resourceValues.isRegularFile == true else {
+                continue
+            }
+
+            let fileSize = resourceValues.totalFileAllocatedSize
+                ?? resourceValues.fileAllocatedSize
+                ?? resourceValues.fileSize
+                ?? 0
+            totalSize += Int64(fileSize)
+        }
+
+        return totalSize
     }
 }
