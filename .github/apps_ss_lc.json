@@ -16,7 +16,7 @@
       "subtitle": "Run iOS apps without actually installing them!",
       "version": "3.8.14",
       "versionDate": "2026-11-29T10:21:33Z",
-      "versionDescription": "Nightly build from [1e24372](https://github.com/LiveContainer/LiveContainer/commit/1e24372): update_source.yml: react to Xcode - Build, not just releases\n    ",
+      "versionDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
       "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
       "localizedDescription": "Run iOS apps without actually installing them!",
       "iconURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png",
@@ -82,7 +82,7 @@
         {
           "version": "3.8.14",
           "date": "2026-11-29T10:21:33Z",
-          "localizedDescription": "Nightly build from [1e24372](https://github.com/LiveContainer/LiveContainer/commit/1e24372): update_source.yml: react to Xcode - Build, not just releases\n    ",
+          "localizedDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
           "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
           "size": 41067043
         },
@@ -121,10 +121,10 @@
           "releases": [
             {
               "version": "3.8.14",
-              "date": "2026-11-29T11:33:55Z",
-              "localizedDescription": "Nightly build from [c5a68a1](https://github.com/LiveContainer/LiveContainer/commit/c5a68a1): update_source.yml: only follow main builds\n    ",
+              "date": "2026-11-29T11:40:43Z",
+              "localizedDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
               "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/nightly/LiveContainer%2BSideStore.ipa",
-              "size": 41067025
+              "size": 41067022
             }
           ]
         },
@@ -134,7 +134,7 @@
             {
               "version": "3.8.14",
               "date": "2026-11-29T10:21:33Z",
-              "localizedDescription": "Nightly build from [1e24372](https://github.com/LiveContainer/LiveContainer/commit/1e24372): update_source.yml: react to Xcode - Build, not just releases\n    ",
+              "localizedDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
               "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
               "size": 41067043
             },
