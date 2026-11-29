@@ -133,57 +133,7 @@ private struct LCManagedTweakFolderView: View {
             syncRootTweakFoldersIfNeeded()
         }
         .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                if let destinationMode, isRoot {
-                    Button("lc.common.close".loc, action: destinationMode.onClose)
-                }
-            }
-
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if let destinationMode {
-                    Button("Select Here") {
-                        destinationMode.onSelect(baseURL)
-                    }
-                } else if !(isTweakSigning || isImportingTweaks) && LCSharedUtils.certificatePassword() != nil {
-                    Button {
-                        Task { await signAllTweaks() }
-                    } label: {
-                        Label("sign".loc, systemImage: "signature")
-                    }
-                }
-            }
-
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if !isDestinationMode {
-                    if !(isTweakSigning || isImportingTweaks) {
-                        Menu {
-                            Button {
-                                choosingTweak = true
-                            } label: {
-                                Label("lc.tweakView.importTweak".loc, systemImage: "square.and.arrow.down")
-                            }
-
-                            Button {
-                                Task { await downloadTweakFromURL() }
-                            } label: {
-                                Label("Download from URL", systemImage: "link.badge.plus")
-                            }
-
-                            Button {
-                                Task { await createNewFolder() }
-                            } label: {
-                                Label("lc.tweakView.newFolder".loc, systemImage: "folder.badge.plus")
-                            }
-                        } label: {
-                            Label("add", systemImage: "plus")
-                        }
-                    } else {
-                        ProgressView().progressViewStyle(.circular)
-                    }
-                }
-            }
-        }
+        .toolbar { toolbarContent }
         .alert("lc.common.error".loc, isPresented: $errorShow) {
             Button("lc.common.ok".loc) {}
         } message: {
@@ -285,6 +235,60 @@ private struct LCManagedTweakFolderView: View {
             .sheet(item: $browsedFolderTarget) { target in
                 LCTweakFolderBrowserView(folderURL: target.folderURL, title: target.title)
             }
+    }
+
+    /// Moved out of `body`: the toolbar's nesting defeats the type checker inline.
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigationBarLeading) {
+            if let destinationMode, isRoot {
+                Button("lc.common.close".loc, action: destinationMode.onClose)
+            }
+        }
+
+        ToolbarItem(placement: .navigationBarTrailing) {
+            if let destinationMode {
+                Button("Select Here") {
+                    destinationMode.onSelect(baseURL)
+                }
+            } else if !(isTweakSigning || isImportingTweaks) && LCSharedUtils.certificatePassword() != nil {
+                Button {
+                    Task { await signAllTweaks() }
+                } label: {
+                    Label("sign".loc, systemImage: "signature")
+                }
+            }
+        }
+
+        ToolbarItem(placement: .navigationBarTrailing) {
+            if !isDestinationMode {
+                if !(isTweakSigning || isImportingTweaks) {
+                    Menu {
+                        Button {
+                            choosingTweak = true
+                        } label: {
+                            Label("lc.tweakView.importTweak".loc, systemImage: "square.and.arrow.down")
+                        }
+
+                        Button {
+                            Task { await downloadTweakFromURL() }
+                        } label: {
+                            Label("Download from URL", systemImage: "link.badge.plus")
+                        }
+
+                        Button {
+                            Task { await createNewFolder() }
+                        } label: {
+                            Label("lc.tweakView.newFolder".loc, systemImage: "folder.badge.plus")
+                        }
+                    } label: {
+                        Label("add", systemImage: "plus")
+                    }
+                } else {
+                    ProgressView().progressViewStyle(.circular)
+                }
+            }
+        }
     }
 
     @ViewBuilder
