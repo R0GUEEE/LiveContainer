@@ -146,6 +146,71 @@ private struct LCManagedTweakFolderView: View {
         }
     }
 
+    private var footerLabel: some View {
+        let key = isRoot ? "lc.tweakView.globalFolderDesc" : "lc.tweakView.appFolderDesc"
+        return Text(key.loc)
+            .foregroundStyle(.gray)
+            .font(.system(size: 12))
+    }
+
+    private func reloadAll() {
+        reloadTweakItems()
+        syncRootTweakFoldersIfNeeded()
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigationBarLeading) {
+            if let destinationMode, isRoot {
+                Button("lc.common.close".loc, action: destinationMode.onClose)
+            }
+        }
+
+        ToolbarItem(placement: .navigationBarTrailing) {
+            if let destinationMode {
+                Button("Select Here") {
+                    destinationMode.onSelect(baseURL)
+                }
+            } else if !(isTweakSigning || isImportingTweaks) && LCSharedUtils.certificatePassword() != nil {
+                Button {
+                    Task { await signAllTweaks() }
+                } label: {
+                    Label("sign".loc, systemImage: "signature")
+                }
+            }
+        }
+
+        ToolbarItem(placement: .navigationBarTrailing) {
+            if !isDestinationMode {
+                if !(isTweakSigning || isImportingTweaks) {
+                    Menu {
+                        Button {
+                            choosingTweak = true
+                        } label: {
+                            Label("lc.tweakView.importTweak".loc, systemImage: "square.and.arrow.down")
+                        }
+
+                        Button {
+                            Task { await downloadTweakFromURL() }
+                        } label: {
+                            Label("Download from URL", systemImage: "link.badge.plus")
+                        }
+
+                        Button {
+                            Task { await createNewFolder() }
+                        } label: {
+                            Label("lc.tweakView.newFolder".loc, systemImage: "folder.badge.plus")
+                        }
+                    } label: {
+                        Label("add", systemImage: "plus")
+                    }
+                } else {
+                    ProgressView().progressViewStyle(.circular)
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func row(for tweakItem: LCManagedTweakItem) -> some View {
         HStack {
@@ -877,7 +942,7 @@ private struct LCTweakSheetModifier: ViewModifier {
                     onSelect: { onTransferSelect(request, $0) }
                 )
             }
-            .sheet(item: $sharedTweakURL, content: shareSheet)
+            .sheet(item: shareItem, content: shareSheet)
             .sheet(item: $inspectedTarget) { target in
                 LCTweakBinarySummaryView(executableURL: target.executableURL, title: target.title)
             }
@@ -886,7 +951,15 @@ private struct LCTweakSheetModifier: ViewModifier {
             }
     }
 
-    private func shareSheet(_ url: URL) -> some View {
-        ActivityViewController(activityItems: [url])
+    /// URL is not Identifiable; the wrapper keeps the sheet driven by identity.
+    private var shareItem: Binding<LCTweakShareURL?> {
+        Binding(
+            get: { sharedTweakURL.map { LCTweakShareURL(url: $0) } },
+            set: { if $0 == nil { sharedTweakURL = nil } }
+        )
+    }
+
+    private func shareSheet(_ item: LCTweakShareURL) -> some View {
+        ActivityViewController(activityItems: [item.url])
     }
 }
