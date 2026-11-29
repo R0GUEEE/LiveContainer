@@ -16,7 +16,7 @@
       "subtitle": "Run iOS apps without actually installing them!",
       "version": "3.8.14",
       "versionDate": "2026-11-29T10:21:33Z",
-      "versionDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
+      "versionDescription": "Nightly build from [5b7a96a](https://github.com/LiveContainer/LiveContainer/commit/5b7a96a): update_source.yml: retry the source commit when main moves\n    ",
       "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
       "localizedDescription": "Run iOS apps without actually installing them!",
       "iconURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png",
@@ -82,7 +82,7 @@
         {
           "version": "3.8.14",
           "date": "2026-11-29T10:21:33Z",
-          "localizedDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
+          "localizedDescription": "Nightly build from [5b7a96a](https://github.com/LiveContainer/LiveContainer/commit/5b7a96a): update_source.yml: retry the source commit when main moves\n    ",
           "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
           "size": 41067043
         },
@@ -134,7 +134,7 @@
             {
               "version": "3.8.14",
               "date": "2026-11-29T10:21:33Z",
-              "localizedDescription": "Nightly build from [71eb9d2](https://github.com/LiveContainer/LiveContainer/commit/71eb9d2): update_json.py: authenticate the releases lookup\n    ",
+              "localizedDescription": "Nightly build from [5b7a96a](https://github.com/LiveContainer/LiveContainer/commit/5b7a96a): update_source.yml: retry the source commit when main moves\n    ",
               "downloadURL": "https://github.com/R0GUEEE/LiveContainer/releases/download/fork-2026-11-29-a7c9786/LiveContainer%2BSideStore.ipa",
               "size": 41067043
             },
