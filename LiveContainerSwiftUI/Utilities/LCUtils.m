@@ -11,7 +11,6 @@
 #import "../MultitaskSupport/DecoratedAppSceneViewController.h"
 #import "../../ZSign/zsigner.h"
 #import "LiveContainerSwiftUI-Swift.h"
-#import <objc/runtime.h>
 
 // make SFSafariView happy and open data: URLs
 @implementation NSURL(hack)
@@ -22,21 +21,20 @@
 @end
 
 @implementation LCUtils
-+ (NSBundle *)hostMainBundle {
-    return NSUserDefaults.lcMainBundle ?: NSBundle.mainBundle;
-}
-
 #pragma mark Certificate & password
 
 + (NSData *)certificateData {
-    return [LCSharedUtils certificateData];
+    NSUserDefaults* nud = [[NSUserDefaults alloc] initWithSuiteName:[LCSharedUtils appGroupID]];
+    if(!nud) {
+        nud = NSUserDefaults.standardUserDefaults;
+    }
+    return [nud objectForKey:@"LCCertificateData"];
 }
 
+
 + (void)setCertificatePassword:(NSString *)certPassword {
-    NSData *certData = [LCSharedUtils certificateData];
-    if (certData) {
-        [LCSharedUtils saveCertificateData:certData password:(certPassword ?: @"")];
-    }
+    [NSUserDefaults.standardUserDefaults setObject:certPassword forKey:@"LCCertificatePassword"];
+    [[[NSUserDefaults alloc] initWithSuiteName:[LCSharedUtils appGroupID]] setObject:certPassword forKey:@"LCCertificatePassword"];
 }
 
 
@@ -49,11 +47,7 @@
     }
     
     // in LC2, attempt to guess LC1's LiveProcess extension
-    NSString *teamId = LCSharedUtils.teamIdentifier;
-    if (teamId.length == 0) {
-        return nil;
-    }
-    NSString *bundleID = [[@"com.kdt.livecontainer" stringByAppendingPathExtension:teamId]
+    NSString *bundleID = [[@"com.kdt.livecontainer" stringByAppendingPathExtension:LCSharedUtils.teamIdentifier]
                           stringByAppendingPathExtension:@"LiveProcess"];
     if([NSExtension extensionWithIdentifier:bundleID error:nil]) {
         return bundleID;
@@ -62,7 +56,7 @@
     return nil;
 }
 
-+ (void)launchMultitaskGuestApp:(nonnull NSString *)displayName completionHandler:(void (^ _Nullable)(NSNumber * _Nullable pid, NSError * _Nullable error))completionHandler {
++ (void)launchMultitaskGuestApp:(NSString *)displayName completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
     if(!self.liveProcessBundleIdentifier) {
         NSError *error = [NSError errorWithDomain:displayName code:2 userInfo:@{NSLocalizedDescriptionKey: @"LiveProcess extension not found. Please reinstall LiveContainer and select Keep Extensions"}];
         if (completionHandler) completionHandler(nil, error);
@@ -103,15 +97,13 @@
     static BOOL loaded = NO;
     if (loaded) return;
 
-    NSBundle *hostBundle = [self hostMainBundle];
-    NSString *zsignPath = [hostBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/ZSign.dylib"];
-    void* handle = dlopen(zsignPath.fileSystemRepresentation, RTLD_GLOBAL);
+    void* handle = dlopen("@executable_path/Frameworks/ZSign.dylib", RTLD_GLOBAL);
     const char* dlerr = dlerror();
     if (!handle || (uint64_t)handle > 0xf00000000000) {
         if (dlerr) {
-            *error = [NSError errorWithDomain:hostBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: %s", dlerr]}];
+            *error = [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: %s", dlerr]}];
         } else {
-            *error = [NSError errorWithDomain:hostBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: An unknown error occurred."]}];
+            *error = [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: An unknown error occurred."]}];
         }
         NSLog(@"[LC] %s", dlerr);
         return;
@@ -136,7 +128,7 @@
     }
 }
 
-+ (nullable NSProgress *)signAppBundleWithZSign:(nonnull NSURL *)path completionHandler:(void (^)(BOOL success, NSError * _Nullable error))completionHandler {
++ (NSProgress *)signAppBundleWithZSign:(NSURL *)path completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
     NSError *error;
 
     // use zsign as our signer~
@@ -150,12 +142,12 @@
 
     NSLog(@"[LC] starting signing...");
     
-    NSProgress* ans = [NSClassFromString(@"ZSigner") signWithAppPath:[path path] bundleId:[self hostMainBundle].bundleIdentifier cert:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
+    NSProgress* ans = [NSClassFromString(@"ZSigner") signWithAppPath:[path path] bundleId:NSBundle.mainBundle.bundleIdentifier cert:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
     
     return ans;
 }
 
-+ (nullable NSProgress *)signFilesWithZSignWithURLs:(nonnull NSArray<NSURL*>*)urls completionHandler:(void (^)(BOOL success, NSError * _Nullable error))completionHandler {
++ (NSProgress *)signFilesWithZSignWithURLs:(NSArray<NSURL*>*)urls completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
     NSError *error;
     [self loadStoreFrameworksWithError2:&error];
     if (error) {
@@ -167,11 +159,11 @@
         [paths addObject:url.path];
     }
     
-    return [NSClassFromString(@"ZSigner") signMachOPathArr:paths bundleId:[self hostMainBundle].bundleIdentifier cert:self.certificateData
+    return [NSClassFromString(@"ZSigner") signMachOPathArr:paths bundleId:NSBundle.mainBundle.bundleIdentifier cert:self.certificateData
                                                       pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
 }
 
-+ (nullable NSString*)getCertTeamIdWithKeyData:(nonnull NSData*)keyData password:(nullable NSString*)password {
++ (NSString*)getCertTeamIdWithKeyData:(NSData*)keyData password:(NSString*)password {
     NSError *error;
     [self loadStoreFrameworksWithError2:&error];
     if (error) {
@@ -181,16 +173,13 @@
     return ans;
 }
 
-+ (int)validateCertificateWithCompletionHandler:(void(^)(int status, NSDate * _Nullable expirationDate, NSString * _Nullable organizationalUnitName, NSString * _Nullable error))completionHandler {
-    NSError *error = nil;
++ (int)validateCertificateWithCompletionHandler:(void(^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSString *error))completionHandler {
+    NSError *error;
     NSData *certData = [LCUtils certificateData];
-    [self loadStoreFrameworksWithError2:&error];
     if (error) {
-        if (completionHandler) {
-            completionHandler(2, nil, nil, error.localizedDescription);
-        }
         return -6;
     }
+    [self loadStoreFrameworksWithError2:&error];
     int ans = [NSClassFromString(@"ZSigner") checkCert:certData pass:[LCSharedUtils certificatePassword] completionHandler:completionHandler];
     return ans;
 }
@@ -253,7 +242,7 @@
 }
 
 + (NSString *)appUrlScheme {
-    return NSUserDefaults.lcAppUrlScheme ?: [self hostMainBundle].infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
+    return NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
 }
 
 + (BOOL)isAppGroupAltStoreLike {
@@ -269,37 +258,43 @@
     [infoDict writeToURL:infoPath error:error];
 }
 
-+ (void)validateJITLessSetupWithCompletionHandler:(void (^)(BOOL success, NSError * _Nullable error))completionHandler {
++ (void)validateJITLessSetupWithCompletionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
     // Verify that the certificate is usable
     // Create a test app bundle
     NSString *path = NSTemporaryDirectory();
     [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *tmpLibPath = [path stringByAppendingPathComponent:@"TestJITLess.dylib"];
-    [NSFileManager.defaultManager removeItemAtPath:tmpLibPath error:nil];
     [NSFileManager.defaultManager copyItemAtPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TestJITLess.dylib"] toPath:tmpLibPath error:nil];
 
-    // Sign the test dylib asynchronously without blocking the calling thread
+    dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+    __block bool signSuccess = false;
+    __block NSError* signError = nil;
+    
+    // Sign the test app bundle
+
     [LCUtils signFilesWithZSignWithURLs:@[[NSURL fileURLWithPath:tmpLibPath]]
-                  completionHandler:^(BOOL success, NSError * _Nullable error) {
-        BOOL signatureValid = success && checkCodeSignature([tmpLibPath UTF8String]);
-        [NSFileManager.defaultManager removeItemAtPath:tmpLibPath error:nil];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!completionHandler) {
-                return;
-            }
-            if (!success) {
-                completionHandler(NO, error);
-            } else if (signatureValid) {
-                completionHandler(YES, error);
-            } else {
-                completionHandler(NO, [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:2 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.latestCertificateInvalidErr"}]);
-            }
-        });
+                  completionHandler:^(BOOL success, NSError *_Nullable error) {
+        signSuccess = success;
+        signError = error;
+        dispatch_semaphore_signal(sema);
     }];
+
+    dispatch_semaphore_wait(sema, DISPATCH_TIME_FOREVER);
+    
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if(!signSuccess) {
+            completionHandler(NO, signError);
+        } else if (checkCodeSignature([tmpLibPath UTF8String])) {
+            completionHandler(YES, signError);
+        } else {
+            completionHandler(NO, [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:2 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.latestCertificateInvalidErr"}]);
+        }
+        [NSFileManager.defaultManager removeItemAtPath:tmpLibPath error:nil];
+    });
 }
 
-+ (nullable NSURL *)archiveIPAWithBundleName:(nonnull NSString*)newBundleName includingExtraInfoDict:(nullable NSDictionary *)extraInfoDict error:(NSError * _Nullable * _Nullable)error {
-    if (error && *error) return nil;
++ (NSURL *)archiveIPAWithBundleName:(NSString*)newBundleName includingExtraInfoDict:(NSDictionary *)extraInfoDict error:(NSError **)error {
+    if (*error) return nil;
 
     NSFileManager *manager = NSFileManager.defaultManager;
     NSURL *bundlePath = NSBundle.mainBundle.bundleURL;
@@ -324,14 +319,10 @@
     infoDict[@"CFBundleDisplayName"] = newBundleName;
     infoDict[@"CFBundleName"] = newBundleName;
     infoDict[@"CFBundleIdentifier"] = [NSString stringWithFormat:@"com.kdt.%@", newBundleName];
-    if (infoDict[@"BGTaskSchedulerPermittedIdentifiers"]) {
-        infoDict[@"BGTaskSchedulerPermittedIdentifiers"] = @[[NSString stringWithFormat:@"%@.bgtask.*", infoDict[@"CFBundleIdentifier"]]];
-    }
     infoDict[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0] = [newBundleName lowercaseString];
     while([infoDict[@"CFBundleURLTypes"] count] > 1) {
         [infoDict[@"CFBundleURLTypes"] removeLastObject];
     }
-    
     [infoDict removeObjectForKey:@"UTExportedTypeDeclarations"];
     infoDict[@"CFBundleIconName"] = @"AppIconGrey";
     if (infoDict[@"CFBundleIcons"][@"CFBundlePrimaryIcon"][@"CFBundleIconName"]) {
@@ -345,7 +336,7 @@
     infoDict[@"CFBundleIcons~ipad"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"][0] = @"AppIconGrey60x60";
     infoDict[@"CFBundleIcons~ipad"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"][1] = @"AppIconGrey76x76";
     [infoDict addEntriesFromDictionary:extraInfoDict];
-
+    
     // reset a executable name so they don't look the same on the log
     NSURL* appBundlePath = [tmpPayloadPath URLByAppendingPathComponent:@"App.app"];
     
@@ -459,77 +450,14 @@
 }
 
 + (NSString *)getVersionInfo {
-    NSDictionary *info = [self hostMainBundle].infoDictionary;
     return [NSString stringWithFormat:@"Version %@-%@",
-            info[@"CFBundleShortVersionString"],
-            info[@"LCVersionInfo"]];
+            NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"],
+            NSBundle.mainBundle.infoDictionary[@"LCVersionInfo"]];
 }
 
 + (NSData*)bookmarkForURL:(NSURL*) url {
     return [url bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
 }
 
-// Runtime code-sign diagnostics for sideload vs TrollStore testing.
-+ (int)runtimeCSFlagsValue {
-    int flags = 0;
-    if (csops(getpid(), CS_OPS_STATUS, &flags, sizeof(flags)) != 0) {
-        return -1;
-    }
-    return flags;
-}
-
-+ (BOOL)runtimeHasCSFlag:(int)flag {
-    int flags = [self runtimeCSFlagsValue];
-    if (flags < 0) {
-        return NO;
-    }
-    return (flags & flag) != 0;
-}
-
-+ (NSString *)runtimeCSFlagsHex {
-    int flags = [self runtimeCSFlagsValue];
-    if (flags < 0) {
-        return @"unavailable";
-    }
-    return [NSString stringWithFormat:@"0x%08X", (uint32_t)flags];
-}
-
-+ (BOOL)runtimeCSFlagInstaller {
-    return [self runtimeHasCSFlag:CS_INSTALLER];
-}
-
-+ (BOOL)runtimeCSFlagPlatformBinary {
-    return [self runtimeHasCSFlag:CS_PLATFORM_BINARY];
-}
-
-+ (BOOL)runtimeCSFlagGetTaskAllow {
-    return [self runtimeHasCSFlag:CS_GET_TASK_ALLOW];
-}
-
-+ (BOOL)runtimeHasAppStoreReceipt {
-    NSURL *receiptURL = NSBundle.mainBundle.appStoreReceiptURL;
-    return (receiptURL.path.length > 0 &&
-            [NSFileManager.defaultManager fileExistsAtPath:receiptURL.path]);
-}
-
-+ (BOOL)runtimeHasTrollStoreMarker {
-    NSString *tsPath = [NSString stringWithFormat:@"%@/../_TrollStore", NSBundle.mainBundle.bundlePath];
-    return access(tsPath.fileSystemRepresentation, F_OK) == 0;
-}
-
-+ (BOOL)runtimeCanQueryPmapCustomTrust {
-    // PMAP custom trust (e.g., PMAP_CS_APP_STORE) is not exposed via public app-space APIs.
-    return NO;
-}
-
-+ (BOOL)isAppSchemeInstalled:(NSString *)scheme {
-    if (scheme.length == 0) return NO;
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@://", scheme]];
-    if (!url) return NO;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    return [UIApplication.sharedApplication canOpenURL:url];
-#pragma clang diagnostic pop
-}
 
 @end

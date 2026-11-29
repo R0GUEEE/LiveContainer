@@ -7,14 +7,13 @@
 
 import SwiftUI
 
-@MainActor
 protocol InstallAnotherLCButtonDelegate {
     func installAnotherLC(name: String) async
 }
 
 private let multiLCLaunchPriorityKey = "LCMultiLaunchPriority"
 
-private struct LaunchPriorityLC: Identifiable, Hashable, Sendable {
+private struct LaunchPriorityLC: Identifiable, Hashable {
     let scheme: String
     let displayName: String
 
@@ -22,19 +21,19 @@ private struct LaunchPriorityLC: Identifiable, Hashable, Sendable {
 }
 
 private let knownLiveContainers = [
-    LaunchPriorityLC(scheme: "livecontainer", displayName: "AppNest"),
-    LaunchPriorityLC(scheme: "livecontainer2", displayName: "AppNest2"),
-    LaunchPriorityLC(scheme: "livecontainer3", displayName: "AppNest3")
+    LaunchPriorityLC(scheme: "livecontainer", displayName: "LiveContainer"),
+    LaunchPriorityLC(scheme: "livecontainer2", displayName: "LiveContainer2"),
+    LaunchPriorityLC(scheme: "livecontainer3", displayName: "LiveContainer3")
 ]
 
 struct InstallAnotherLCButton : View {
     @State var lcName : String
-    @State var detected : Bool
+    @State var detected = false
     let delegate : InstallAnotherLCButtonDelegate
     
     init(lcName: String, delegate: InstallAnotherLCButtonDelegate) {
         self._lcName = State(initialValue: lcName)
-        self._detected = State(initialValue: LCUtils.isAppSchemeInstalled(lcName.lowercased()))
+        self._detected = State(initialValue: UIApplication.shared.canOpenURL(URL(string: "\(lcName.lowercased())://")!))
         self.delegate = delegate
     }
     
@@ -61,7 +60,7 @@ struct InstallAnotherLCButton : View {
     }
     
     func updateInstallStatus() {
-        detected = LCUtils.isAppSchemeInstalled(lcName.lowercased())
+        detected = UIApplication.shared.canOpenURL(URL(string: "\(lcName.lowercased())://")!)
     }
 }
 
@@ -83,8 +82,8 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
     var body: some View {
         Form {
             Section {
-                InstallAnotherLCButton(lcName: "AppNest2", delegate: self)
-                InstallAnotherLCButton(lcName: "AppNest3", delegate: self)
+                InstallAnotherLCButton(lcName: "LiveContainer2", delegate: self)
+                InstallAnotherLCButton(lcName: "LiveContainer3", delegate: self)
             } header: {
                 Text("lc.settings.multiLCInstall".loc)
             }
@@ -151,7 +150,10 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
         if scheme == "livecontainer" {
             return true
         }
-        return LCUtils.isAppSchemeInstalled(scheme)
+        guard let url = URL(string: "\(scheme)://") else {
+            return false
+        }
+        return UIApplication.shared.canOpenURL(url)
     }
 
     private func reloadLaunchPriorityItems() {

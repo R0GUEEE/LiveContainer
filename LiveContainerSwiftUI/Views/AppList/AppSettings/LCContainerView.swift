@@ -15,7 +15,6 @@ protocol LCContainerViewDelegate {
     func getSettingsBundle() -> Bundle?
     func getContainerURL(container: LCContainer) -> URL
     func getBundleId() -> String
-    func isTweakLoaderInjectionDisabled() -> Bool
 }
 
 struct LCContainerView : View {
@@ -31,21 +30,6 @@ struct LCContainerView : View {
     @EnvironmentObject private var sharedModel : SharedModel
     @State private var typingContainerName : String = ""
     @State private var typingIDFV: String = ""
-    @State private var typingSpoofDeviceName: String = ""
-    @State private var typingSpoofDeviceModel: String = ""
-    @State private var typingSpoofSystemName: String = ""
-    @State private var typingSpoofSystemVersion: String = ""
-    @State private var typingSpoofLocaleIdentifier: String = ""
-    @State private var typingSpoofTimeZoneIdentifier: String = ""
-    @State private var typingSpoofBatteryLevel: String = ""
-    @State private var spoofBatteryStateSelection: Int = 2
-    @State private var spoofLowPowerModeEnabled: Bool = false
-    @State private var typingSpoofSubscriberIdentifier: String = ""
-    @State private var typingSpoofSubscriberCarrierTokenBase64: String = ""
-    @State private var spoofSubscriberSIMInsertedEnabled: Bool = false
-    @State private var spoofSubscriberSIMInserted: Bool = false
-    @State private var typingSpoofRadioAccessTechnology: String = "CTRadioAccessTechnologyLTE"
-    @State private var typingSpoofHardwareModel: String = ""
     @State private var inUse = false
     @State private var runningLC : String? = nil
     
@@ -53,30 +37,11 @@ struct LCContainerView : View {
     @State private var errorInfo = ""
     @State private var successShow = false
     @State private var successInfo = ""
-
-    private var tweakLoaderDependentControlsEnabled: Bool {
-        !delegate.isTweakLoaderInjectionDisabled()
-    }
     
     init(container: LCContainer, uiDefaultDataFolder : Binding<String?>, delegate: LCContainerViewDelegate) {
         self._container = ObservedObject(initialValue: container)
         self.delegate = delegate
         self._typingContainerName = State(initialValue: container.name)
-        self._typingSpoofDeviceName = State(initialValue: container.spoofDeviceName)
-        self._typingSpoofDeviceModel = State(initialValue: container.spoofDeviceModel)
-        self._typingSpoofSystemName = State(initialValue: container.spoofSystemName)
-        self._typingSpoofSystemVersion = State(initialValue: container.spoofSystemVersion)
-        self._typingSpoofLocaleIdentifier = State(initialValue: container.spoofLocaleIdentifier)
-        self._typingSpoofTimeZoneIdentifier = State(initialValue: container.spoofTimeZoneIdentifier)
-        self._typingSpoofBatteryLevel = State(initialValue: String(format: "%.2f", container.spoofBatteryLevel))
-        self._spoofBatteryStateSelection = State(initialValue: container.spoofBatteryState)
-        self._spoofLowPowerModeEnabled = State(initialValue: container.spoofLowPowerModeEnabled)
-        self._typingSpoofSubscriberIdentifier = State(initialValue: container.spoofSubscriberIdentifier)
-        self._typingSpoofSubscriberCarrierTokenBase64 = State(initialValue: container.spoofSubscriberCarrierTokenBase64)
-        self._spoofSubscriberSIMInsertedEnabled = State(initialValue: container.spoofSubscriberSIMInsertedEnabled)
-        self._spoofSubscriberSIMInserted = State(initialValue: container.spoofSubscriberSIMInserted)
-        self._typingSpoofRadioAccessTechnology = State(initialValue: container.spoofRadioAccessTechnology.isEmpty ? "CTRadioAccessTechnologyLTE" : container.spoofRadioAccessTechnology)
-        self._typingSpoofHardwareModel = State(initialValue: container.spoofHardwareModel)
         self._uiDefaultDataFolder = Binding(projectedValue: uiDefaultDataFolder)
     }
     
@@ -104,7 +69,6 @@ struct LCContainerView : View {
                     Toggle(isOn: $container.isolateAppGroup) {
                         Text("lc.container.isolateAppGroup".loc)
                     }
-                    .disabled(container.strictTestMode)
                     .onChange(of: container.isolateAppGroup) { newValue in
                         saveContainer()
                     }
@@ -129,31 +93,7 @@ struct LCContainerView : View {
                 } footer: {
                     Text("lc.container.defaultContainerDesc".loc)
                 }
-
-                Section {
-                    Toggle("Strict Test Mode", isOn: $container.strictTestMode)
-                        .disabled(!tweakLoaderDependentControlsEnabled)
-                        .onChange(of: container.strictTestMode) { _ in
-                            saveStrictModeSettings()
-                        }
-
-                    if container.strictTestMode {
-                        Toggle("Auto-Wipe Container on App Exit", isOn: $container.strictAutoWipeOnExit)
-                            .disabled(!tweakLoaderDependentControlsEnabled)
-                            .onChange(of: container.strictAutoWipeOnExit) { _ in
-                                saveContainer()
-                            }
-                    }
-                } header: {
-                    Text("Strict Test Mode")
-                } footer: {
-                    if tweakLoaderDependentControlsEnabled {
-                        Text("Aggressive isolation for app testing: forces app-group isolation, blocks common external URL/network paths, and can auto-wipe this container on exit.")
-                    } else {
-                        Text("Strict Test Mode requires TweakLoader injection. Disable Don't Inject TweakLoader in App Settings to use this.")
-                    }
-                }
-                                
+                
                 Section {
                     Toggle(isOn: $container.spoofIdentifierForVendor) {
                         Text("lc.container.spoofIdentifierForVendor".loc)
@@ -171,127 +111,6 @@ struct LCContainerView : View {
                                     saveIDFV()
                                 }
                         }
-                    }
-                }
-
-                Section {
-                    Toggle(isOn: $container.spoofProfileEnabled) {
-                        Text("Container Device Spoofing")
-                    }
-                    .onChange(of: container.spoofProfileEnabled) { _ in
-                        saveContainer()
-                    }
-
-                    if container.spoofProfileEnabled {
-                        HStack {
-                            Text("Device Name")
-                            TextField("Optional", text: $typingSpoofDeviceName)
-                                .multilineTextAlignment(.trailing)
-                                .onSubmit { commitSpoofDeviceName() }
-                        }
-                        HStack {
-                            Text("Device Model")
-                            TextField("e.g. iPhone17,1", text: $typingSpoofDeviceModel)
-                                .multilineTextAlignment(.trailing)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit { commitSpoofDeviceModel() }
-                        }
-                        HStack {
-                            Text("Hardware Model")
-                            TextField("e.g. D93AP", text: $typingSpoofHardwareModel)
-                                .multilineTextAlignment(.trailing)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit { commitSpoofHardwareModel() }
-                        }
-                        HStack {
-                            Text("System Version")
-                            TextField("e.g. 18.4.1", text: $typingSpoofSystemVersion)
-                                .multilineTextAlignment(.trailing)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit { commitSpoofSystemVersion() }
-                        }
-                        HStack {
-                            Text("Locale Identifier")
-                            TextField("e.g. en_US", text: $typingSpoofLocaleIdentifier)
-                                .multilineTextAlignment(.trailing)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit { commitSpoofLocaleIdentifier() }
-                        }
-                        HStack {
-                            Text("Time Zone")
-                            TextField("e.g. America/New_York", text: $typingSpoofTimeZoneIdentifier)
-                                .multilineTextAlignment(.trailing)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit { commitSpoofTimeZoneIdentifier() }
-                        }
-                        HStack {
-                            Text("Battery Level")
-                            TextField("0.0 - 1.0", text: $typingSpoofBatteryLevel)
-                                .multilineTextAlignment(.trailing)
-                                .keyboardType(.decimalPad)
-                                .onSubmit { commitSpoofBatteryLevel() }
-                        }
-                        Picker("Battery State", selection: $spoofBatteryStateSelection) {
-                            Text("Unknown").tag(0)
-                            Text("Unplugged").tag(1)
-                            Text("Charging").tag(2)
-                            Text("Full").tag(3)
-                        }
-                        .onChange(of: spoofBatteryStateSelection) { newValue in
-                            container.spoofBatteryState = newValue
-                            saveContainer()
-                        }
-                        Toggle("Low Power Mode", isOn: $spoofLowPowerModeEnabled)
-                            .onChange(of: spoofLowPowerModeEnabled) { newValue in
-                                container.spoofLowPowerModeEnabled = newValue
-                                saveContainer()
-                            }
-                        Picker("Radio Access Technology", selection: $typingSpoofRadioAccessTechnology) {
-                            Text("LTE").tag("CTRadioAccessTechnologyLTE")
-                            Text("5G NR (Non-Standalone)").tag("CTRadioAccessTechnologyNRNSA")
-                            Text("WCDMA (3G)").tag("CTRadioAccessTechnologyWCDMA")
-                        }
-                        .onChange(of: typingSpoofRadioAccessTechnology) { newValue in
-                            container.spoofRadioAccessTechnology = newValue
-                            saveContainer()
-                        }
-                        HStack {
-                            Text("Subscriber Identifier")
-                            TextField("Optional", text: $typingSpoofSubscriberIdentifier)
-                                .multilineTextAlignment(.trailing)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit { commitSpoofSubscriberIdentifier() }
-                        }
-                        HStack {
-                            Text("Carrier Token (Base64)")
-                            TextField("Optional", text: $typingSpoofSubscriberCarrierTokenBase64)
-                                .multilineTextAlignment(.trailing)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit { commitSpoofSubscriberCarrierTokenBase64() }
-                        }
-                        Toggle("Override SIM Inserted State", isOn: $spoofSubscriberSIMInsertedEnabled)
-                            .onChange(of: spoofSubscriberSIMInsertedEnabled) { newValue in
-                                container.spoofSubscriberSIMInsertedEnabled = newValue
-                                saveContainer()
-                            }
-                        if spoofSubscriberSIMInsertedEnabled {
-                            Toggle("SIM Inserted", isOn: $spoofSubscriberSIMInserted)
-                                .onChange(of: spoofSubscriberSIMInserted) { newValue in
-                                    container.spoofSubscriberSIMInserted = newValue
-                                    saveContainer()
-                                }
-                        }
-                    }
-                } footer: {
-                    if container.spoofProfileEnabled {
-                        Text("Per-container overrides. Device Name, Device Model, Hardware Model, System Version, Locale, Time Zone, Battery, and Radio Access Technology take effect on next launch. Subscriber Identifier, Carrier Token, and SIM Inserted state are stored but not yet enforced natively.")
                     }
                 }
 
@@ -326,9 +145,6 @@ struct LCContainerView : View {
                         }
                         
                         if(container.storageBookMark == nil) {
-            LCSharedUtils.removeWebKitDataStore(forContainerUUID: container.folderName)
-            let tmpSubdir = fm.temporaryDirectory.appendingPathComponent(container.folderName, isDirectory: true)
-            try? fm.removeItem(at: tmpSubdir)
                             Button(role:.destructive) {
                                 Task { await removeContainer() }
                             } label: {
@@ -408,35 +224,16 @@ struct LCContainerView : View {
         }
         .onAppear() {
             container.reloadInfoPlist()
-            if container.strictTestMode {
-                container.isolateAppGroup = true
-                container.blockDeviceInfoReads = true
-            }
             if let spoofedIDFV = container.spoofedIdentifier {
                 typingIDFV = spoofedIDFV
             }
-            typingSpoofDeviceName = container.spoofDeviceName
-            typingSpoofDeviceModel = container.spoofDeviceModel
-            typingSpoofSystemName = container.spoofSystemName
-            typingSpoofSystemVersion = container.spoofSystemVersion
-            typingSpoofLocaleIdentifier = container.spoofLocaleIdentifier
-            typingSpoofTimeZoneIdentifier = container.spoofTimeZoneIdentifier
-            typingSpoofBatteryLevel = String(format: "%.2f", container.spoofBatteryLevel)
-            spoofBatteryStateSelection = container.spoofBatteryState
-            spoofLowPowerModeEnabled = container.spoofLowPowerModeEnabled
-            typingSpoofSubscriberIdentifier = container.spoofSubscriberIdentifier
-            typingSpoofSubscriberCarrierTokenBase64 = container.spoofSubscriberCarrierTokenBase64
-            spoofSubscriberSIMInsertedEnabled = container.spoofSubscriberSIMInsertedEnabled
-            spoofSubscriberSIMInserted = container.spoofSubscriberSIMInserted
-            typingSpoofRadioAccessTechnology = container.spoofRadioAccessTechnology.isEmpty ? "CTRadioAccessTechnologyLTE" : container.spoofRadioAccessTechnology
-            typingSpoofHardwareModel = container.spoofHardwareModel
             settingsBundle = delegate.getSettingsBundle()
             runningLC = LCSharedUtils.getContainerUsingLCScheme(withFolderName: container.folderName)
             inUse = runningLC != nil
         }
         
     }
-        
+    
     func saveIDFV() {
         guard let newIDFV = UUID(uuidString: typingIDFV) else {
             errorInfo = "lc.container.invalidIDFV".loc
@@ -447,57 +244,6 @@ struct LCContainerView : View {
         delegate.saveContainer(container: container)
     }
 
-    func commitSpoofDeviceName() {
-        container.spoofDeviceName = typingSpoofDeviceName
-        saveContainer()
-    }
-
-    func commitSpoofDeviceModel() {
-        container.spoofDeviceModel = typingSpoofDeviceModel
-        saveContainer()
-    }
-
-    func commitSpoofHardwareModel() {
-        container.spoofHardwareModel = typingSpoofHardwareModel
-        saveContainer()
-    }
-
-    func commitSpoofSystemVersion() {
-        container.spoofSystemVersion = typingSpoofSystemVersion
-        saveContainer()
-    }
-
-    func commitSpoofLocaleIdentifier() {
-        container.spoofLocaleIdentifier = typingSpoofLocaleIdentifier
-        saveContainer()
-    }
-
-    func commitSpoofTimeZoneIdentifier() {
-        container.spoofTimeZoneIdentifier = typingSpoofTimeZoneIdentifier
-        saveContainer()
-    }
-
-    func commitSpoofBatteryLevel() {
-        guard let level = Double(typingSpoofBatteryLevel), level >= 0, level <= 1 else {
-            errorInfo = "Battery level must be a number between 0.0 and 1.0"
-            errorShow = true
-            typingSpoofBatteryLevel = String(format: "%.2f", container.spoofBatteryLevel)
-            return
-        }
-        container.spoofBatteryLevel = level
-        saveContainer()
-    }
-
-    func commitSpoofSubscriberIdentifier() {
-        container.spoofSubscriberIdentifier = typingSpoofSubscriberIdentifier
-        saveContainer()
-    }
-
-    func commitSpoofSubscriberCarrierTokenBase64() {
-        container.spoofSubscriberCarrierTokenBase64 = typingSpoofSubscriberCarrierTokenBase64
-        saveContainer()
-    }
-
     func saveContainer() {
         if let usingLC = LCSharedUtils.getContainerUsingLCScheme(withFolderName: container.folderName) {
             errorInfo = "lc.container.inUseBy %@".localizeWithFormat(usingLC)
@@ -506,14 +252,6 @@ struct LCContainerView : View {
         }
         
         delegate.saveContainer(container: container)
-    }
-
-    func saveStrictModeSettings() {
-        if container.strictTestMode {
-            container.isolateAppGroup = true
-            container.blockDeviceInfoReads = true
-        }
-        saveContainer()
     }
     
     func openDataFolder() {
@@ -537,7 +275,6 @@ struct LCContainerView : View {
         do {
             let fm = FileManager.default
             try fm.removeItem(at: container.containerURL)
-            LCUtils.removeAppKeychain(dataUUID: container.folderName)
         } catch {
             errorInfo = error.localizedDescription
             errorShow = true
@@ -589,7 +326,6 @@ struct LCContainerView : View {
                 }
                 try fm.removeItem(at: file)
             }
-            LCUtils.removeAppKeychain(dataUUID: container.folderName)
         } catch {
             errorInfo = error.localizedDescription
             errorShow = true

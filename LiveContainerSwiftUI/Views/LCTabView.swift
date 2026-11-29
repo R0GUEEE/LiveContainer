@@ -14,76 +14,41 @@ struct LCTabView: View {
     @State var errorInfo = ""
     
     @EnvironmentObject var sharedModel : SharedModel
-    @ObservedObject private var theme = LCTheme.shared
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
-    @State var previousSelectedTab : LCTabIdentifier = .apps
-    
-    private var downloadHelper: DownloadHelper { sharedModel.downloadHelper }
-    
-    @StateObject var searchContextAppList = SearchContext()
-    @StateObject var searchContextSource = SearchContext()
-
-    private var appListView: LCAppListView {
-        LCAppListView(searchContext: searchContextAppList)
-    }
-
-    private var sourcesView: LCSourcesView {
-        LCSourcesView(searchContext: searchContextSource)
-    }
+    @StateObject var downloadHelper = DownloadHelper()
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
-
     
     var body: some View {
-        ZStack(alignment: .bottom) {
-        Group {
-                TabView(selection: Binding(
-                    get: { sharedModel.selectedTab },
-                    set: { if !sharedModel.isMultiSelectMode { sharedModel.selectedTab = $0 } }
-                )) {
-                    if DataManager.shared.model.multiLCStatus != 2 {
-                        sourcesView
-                            .tabItem {
-                                Label("lc.tabView.sources".loc, systemImage: "books.vertical.fill")
-                            }
-                            .tag(LCTabIdentifier.sources)
+        TabView(selection: $sharedModel.selectedTab) {
+            if DataManager.shared.model.multiLCStatus != 2 {
+                LCSourcesView()
+                    .tabItem {
+                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
                     }
-                    appListView
-                        .tabItem {
-                            Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
-                        }
-                        .tag(LCTabIdentifier.apps)
-                    if DataManager.shared.model.multiLCStatus != 2 {
-                        LCTweaksView()
-                            .tabItem{
-                                Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver.fill")
-                            }
-                            .tag(LCTabIdentifier.tweaks)
-                    }
-                    LCUpdatesView()
-                        .tabItem {
-                            Label("lc.tabView.updates".loc, systemImage: "arrow.down.circle.fill")
-                        }
-                        .tag(LCTabIdentifier.updates)
-                    
-                    LCSettingsView()
-                        .tabItem {
-                            Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
-                        }
-                        .tag(LCTabIdentifier.settings)
-                }
-        }
-        .onAppear {
-            let appearance = UITabBarAppearance()
-            appearance.configureWithDefaultBackground()
-            UITabBar.appearance().standardAppearance = appearance
-            if #available(iOS 15.0, *) {
-                UITabBar.appearance().scrollEdgeAppearance = appearance
+                    .tag(LCTabIdentifier.sources)
             }
+            LCAppListView()
+                .tabItem {
+                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+                }
+                .tag(LCTabIdentifier.apps)
+            if DataManager.shared.model.multiLCStatus != 2 {
+                LCTweaksView()
+                    .tabItem{
+                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                    }
+                    .tag(LCTabIdentifier.tweaks)
+            }
+            
+            LCSettingsView()
+                .tabItem {
+                    Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
+                }
+                .tag(LCTabIdentifier.settings)
         }
-
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){
@@ -106,7 +71,7 @@ struct LCTabView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal)
                 .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
+                    ToolbarItem(placement: .topBarLeading) {
                         if #available(iOS 16.0, *) {
                             if let log = UserDefaults.lcShared().url(forKey: "LC32BitTranslationLayerLogFile") {
                                 ShareLink(item: log)
@@ -119,7 +84,7 @@ struct LCTabView: View {
                             }
                         }
                     }
-                    ToolbarItem(placement: .navigationBarTrailing) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button("lc.common.ok".loc, action: {
                             crashReportShow = false
                         })
@@ -144,36 +109,12 @@ struct LCTabView: View {
                 }
             }
         }
-        .onChange(of: sharedModel.selectedTab) { newValue in
-            if newValue != LCTabIdentifier.search && newValue != LCTabIdentifier.updates {
-                previousSelectedTab = newValue
-            }
-        }
         .onOpenURL { url in
             dispatchURL(url: url)
         }
-        .apply {
-            if #available(iOS 16.0, *) {
-                // Only hide tab bar when inside app settings, NOT during multiselect.
-                // Hiding during multiselect causes SwiftUI to misalign toolbar button
-                // hit-test rects, making trash/lock buttons unresponsive.
-                $0.toolbar(sharedModel.isInAppSettings ? .hidden : .visible, for: .tabBar)
-            } else {
-                $0
-            }
-        }
-
-        } // end ZStack
     }
     
     func dispatchURL(url: URL) {
-        if LCSharedUtils.handleReturnToLibraryURL(url) {
-            sharedModel.selectedTab = .apps
-            if #available(iOS 16.0, *) {
-                MultitaskDockManager.shared.minimizeAllWindows()
-            }
-            return
-        }
         repeat {
             if url.isFileURL {
                 sharedModel.selectedTab = .apps
@@ -191,12 +132,6 @@ struct LCTabView: View {
             switch host {
             case "livecontainer-launch", "install", "open-web-page", "open-url":
                 sharedModel.selectedTab = .apps
-            case "livecontainer-relaunch":
-                // Guest app pressed the exit button (non-multitask mode). LC is now
-                // in the foreground with `selected` already cleared by LCBootstrap.
-                // Just land on the apps tab — no deep-link processing needed.
-                sharedModel.selectedTab = .apps
-                return
             case "certificate":
                 sharedModel.selectedTab = .settings
             case "source":
@@ -239,16 +174,6 @@ struct LCTabView: View {
     
     func copyError() {
         UIPasteboard.general.string = errorInfo
-    }
-    
-    private static func allTabBars(in vc: UIViewController) -> [UIView] {
-        var result: [UIView] = []
-        if let tbc = vc as? UITabBarController {
-            result.append(tbc.tabBar)
-        }
-        for child in vc.children { result += allTabBars(in: child) }
-        if let pvc = vc.presentedViewController { result += allTabBars(in: pvc) }
-        return result
     }
     
     func checkTeamId() {

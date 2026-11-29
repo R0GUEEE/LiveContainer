@@ -5,30 +5,24 @@
 
 import Foundation
 import UIKit
-import SwiftUI
 
 final class LCAppBannerRootView: UIView {
-    static let bannerHeight: CGFloat = LCDesign.Size.bannerHeight
+    static let bannerHeight: CGFloat = 88
 
     let runControl = LCAppBannerRunControl()
 
     private let visualBackgroundView = UIView()
-    private let washLayer = CAGradientLayer()
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
     private let versionLabel = UILabel()
     private let remarkLabel = UILabel()
-    private let containerChip = LCAppBannerChipView()
-    private let locationLabel = UILabel()
+    private let containerLabel = UILabel()
     private let sharedBadge = LCAppBannerBadgeView(symbolName: "arrowshape.turn.up.left.fill")
     private let jitBadge = LCAppBannerBadgeView(symbolName: "bolt.fill")
     private let lockBadge = LCAppBannerBadgeView(symbolName: "lock.fill")
-    private let cameraSpoofBadge = LCAppBannerBadgeView(symbolName: "camera.fill", tint: .systemRed)
-    private let deviceSpoofBadge = LCAppBannerBadgeView(symbolName: "iphone.gen3", tint: .systemRed)
     private let bit32Badge = LCAppBannerBadgeView(text: "32")
     private let nameSpacer = UIView()
     private let nameStack = UIStackView()
-    private let chipRow = UIStackView()
     private let detailStack = UIStackView()
 
     override var intrinsicContentSize: CGSize {
@@ -48,72 +42,50 @@ final class LCAppBannerRootView: UIView {
     private func setupView() {
         isOpaque = false
         backgroundColor = .clear
-        layer.cornerRadius = LCDesign.Radius.card
+        layer.cornerRadius = 22
         layer.cornerCurve = .continuous
-        layer.borderWidth = 1 / UIScreen.main.scale
         clipsToBounds = true
 
         visualBackgroundView.translatesAutoresizingMaskIntoConstraints = false
         visualBackgroundView.isOpaque = false
         visualBackgroundView.isUserInteractionEnabled = false
-        washLayer.startPoint = CGPoint(x: 0, y: 0.5)
-        washLayer.endPoint = CGPoint(x: 1, y: 0.5)
-        visualBackgroundView.layer.addSublayer(washLayer)
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
-        iconImageView.layer.cornerRadius = LCDesign.Radius.icon
+        iconImageView.layer.cornerRadius = 16
         iconImageView.layer.cornerCurve = .continuous
-        iconImageView.layer.borderWidth = 1 / UIScreen.main.scale
         iconImageView.clipsToBounds = true
         iconImageView.isAccessibilityElement = false
 
-        configureLabel(nameLabel, font: Self.roundedFont(size: 16, weight: .semibold))
-        configureLabel(versionLabel, font: .monospacedDigitSystemFont(ofSize: 12, weight: .regular))
-        configureLabel(remarkLabel, font: .italicSystemFont(ofSize: 11))
-        configureLabel(locationLabel, font: .systemFont(ofSize: 12))
-        locationLabel.textColor = .systemRed
+        configureLabel(nameLabel, font: .systemFont(ofSize: 16, weight: .bold))
+        configureLabel(versionLabel, font: .systemFont(ofSize: 12))
+        configureLabel(remarkLabel, font: .systemFont(ofSize: 10))
+        configureLabel(containerLabel, font: .systemFont(ofSize: 8))
 
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.setContentHuggingPriority(.required, for: .horizontal)
         nameSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         nameSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameStack.translatesAutoresizingMaskIntoConstraints = false
         nameStack.axis = .horizontal
         nameStack.alignment = .center
-        nameStack.spacing = 5
+        nameStack.spacing = 8
         nameStack.addArrangedSubview(nameLabel)
-        nameStack.setCustomSpacing(7, after: nameLabel)
         nameStack.addArrangedSubview(sharedBadge)
         nameStack.addArrangedSubview(jitBadge)
         nameStack.addArrangedSubview(bit32Badge)
         nameStack.addArrangedSubview(lockBadge)
-        nameStack.addArrangedSubview(cameraSpoofBadge)
-        nameStack.addArrangedSubview(deviceSpoofBadge)
         nameStack.addArrangedSubview(nameSpacer)
-
-        // Container chip sits on its own row; remark (if any) follows it so a long remark
-        // gets truncated instead of pushing the chip away.
-        let chipSpacer = UIView()
-        chipSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        chipRow.axis = .horizontal
-        chipRow.alignment = .center
-        chipRow.spacing = 6
-        chipRow.addArrangedSubview(containerChip)
-        chipRow.addArrangedSubview(remarkLabel)
-        chipRow.addArrangedSubview(chipSpacer)
-        containerChip.setContentCompressionResistancePriority(.required, for: .horizontal)
-        remarkLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         detailStack.translatesAutoresizingMaskIntoConstraints = false
         detailStack.axis = .vertical
         detailStack.alignment = .fill
         detailStack.distribution = .fill
-        detailStack.spacing = 3
+        detailStack.spacing = 1
         detailStack.addArrangedSubview(nameStack)
         detailStack.addArrangedSubview(versionLabel)
-        detailStack.setCustomSpacing(6, after: versionLabel)
-        detailStack.addArrangedSubview(chipRow)
-        detailStack.addArrangedSubview(locationLabel)
+        detailStack.addArrangedSubview(remarkLabel)
+        detailStack.addArrangedSubview(containerLabel)
         detailStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         detailStack.isAccessibilityElement = true
 
@@ -129,36 +101,20 @@ final class LCAppBannerRootView: UIView {
             visualBackgroundView.topAnchor.constraint(equalTo: topAnchor),
             visualBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: LCDesign.Spacing.cardInset),
+            iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconImageView.widthAnchor.constraint(equalToConstant: LCDesign.Size.icon),
-            iconImageView.heightAnchor.constraint(equalToConstant: LCDesign.Size.icon),
+            iconImageView.widthAnchor.constraint(equalToConstant: 60),
+            iconImageView.heightAnchor.constraint(equalToConstant: 60),
 
-            detailStack.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: LCDesign.Spacing.iconToText),
+            detailStack.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 10),
             detailStack.trailingAnchor.constraint(lessThanOrEqualTo: runControl.leadingAnchor, constant: -10),
             detailStack.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-            runControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -LCDesign.Spacing.cardInset),
+            runControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             runControl.centerYAnchor.constraint(equalTo: centerYAnchor),
-            runControl.widthAnchor.constraint(equalToConstant: LCDesign.Size.runButton.width),
-            runControl.heightAnchor.constraint(equalToConstant: LCDesign.Size.runButton.height)
+            runControl.widthAnchor.constraint(equalToConstant: 70),
+            runControl.heightAnchor.constraint(equalToConstant: 32)
         ])
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        washLayer.frame = visualBackgroundView.bounds
-        CATransaction.commit()
-    }
-
-    static func roundedFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
-        let base = UIFont.systemFont(ofSize: size, weight: weight)
-        guard let descriptor = base.fontDescriptor.withDesign(.rounded) else {
-            return base
-        }
-        return UIFont(descriptor: descriptor, size: size)
     }
 
     private func configureLabel(_ label: UILabel, font: UIFont) {
@@ -176,42 +132,20 @@ final class LCAppBannerRootView: UIView {
         traitCollection: UITraitCollection
     ) {
         let icon = appInfo.iconIsDarkIcon(darkModeIcon) ?? UIImage()
-        let mainColor: UIColor
-        if let uiCustomColor = model.uiCustomColor {
-            mainColor = UIColor(uiCustomColor)
-        } else {
-            mainColor = Self.extractMainHueColor(appInfo: appInfo, icon: icon, darkModeIcon: darkModeIcon)
-        }
+        let mainColor = Self.extractMainHueColor(appInfo: appInfo, icon: icon, darkModeIcon: darkModeIcon)
         let accentColor = dynamicColors ? mainColor : (UIColor(named: "FontColor") ?? .systemBlue)
         let textColor = Self.readableTextColor(for: accentColor, traitCollection: traitCollection)
 
-        let isDark = traitCollection.userInterfaceStyle == .dark
-        let washColor = (dynamicColors ? mainColor : LCDesign.fallbackAccent).resolvedColor(with: traitCollection)
-        let alphas = LCDesign.washAlphas(isDark: isDark)
-
         iconImageView.image = icon
-        iconImageView.layer.borderColor = UIColor.label.withAlphaComponent(isDark ? 0.14 : 0.08).resolvedColor(with: traitCollection).cgColor
         nameLabel.text = model.displayName
         nameLabel.textColor = .label
-        versionLabel.text = "\(model.version)  ·  \(model.bundleIdentifier)"
-        versionLabel.textColor = .secondaryLabel
+        versionLabel.text = "\(model.version) - \(model.bundleIdentifier)"
+        versionLabel.textColor = textColor
         remarkLabel.text = model.uiRemark
-        remarkLabel.textColor = .secondaryLabel
+        remarkLabel.textColor = textColor.withAlphaComponent(0.8)
         remarkLabel.isHidden = model.uiRemark.isEmpty
-        // Folder name colour intentionally unchanged from AppNest (system blue).
-        let hasContainer = model.uiSelectedContainer != nil
-        containerChip.update(
-            symbolName: hasContainer ? "folder.fill" : "folder.badge.questionmark",
-            text: model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc,
-            tint: .systemBlue
-        )
-
-        if model.uiSelectedContainer != nil && model.uiSpoofGPS {
-            locationLabel.isHidden = false
-            locationLabel.text = "📍 \(Self.locationDisplayText(model: model))"
-        } else {
-            locationLabel.isHidden = true
-        }
+        containerLabel.text = model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc
+        containerLabel.textColor = textColor
 
         sharedBadge.isHidden = !model.uiIsShared
         sharedBadge.backgroundColor = UIColor(named: "BadgeColor") ?? .systemOrange
@@ -219,21 +153,12 @@ final class LCAppBannerRootView: UIView {
         jitBadge.backgroundColor = UIColor(named: "JITBadgeColor") ?? .systemPurple
         lockBadge.isHidden = !model.uiIsLocked || model.uiIsHidden
         lockBadge.backgroundColor = UIColor(named: "BadgeColor") ?? .systemOrange
-        cameraSpoofBadge.isHidden = !model.uiSpoofCamera
-        cameraSpoofBadge.backgroundColor = .clear
-        deviceSpoofBadge.isHidden = !model.uiDeviceSpoofingEnabled
-        deviceSpoofBadge.backgroundColor = .clear
         bit32Badge.isHidden = !model.uiIs32bit
         bit32Badge.backgroundColor = UIColor(named: "32BitBadgeColor") ?? .systemBlue
 
-        // Neutral grouped surface + a horizontal wash of the icon colour, instead of a flat 50% fill.
-        // Keeps text contrast stable whatever the icon colour is.
-        visualBackgroundView.backgroundColor = .secondarySystemGroupedBackground
-        washLayer.colors = [
-            washColor.withAlphaComponent(alphas.start).cgColor,
-            washColor.withAlphaComponent(alphas.end).cgColor
-        ]
-        layer.borderColor = washColor.withAlphaComponent(isDark ? 0.30 : 0.22).cgColor
+        visualBackgroundView.backgroundColor = dynamicColors
+            ? mainColor.withAlphaComponent(0.5)
+            : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
         runControl.update(
             color: accentColor,
             isSigning: model.isSigningInProgress,
@@ -241,20 +166,12 @@ final class LCAppBannerRootView: UIView {
             isEnabled: !model.isAppRunning
         )
 
-        var accessibilityParts = [model.displayName, "\(model.version), \(model.bundleIdentifier)"]
+        var accessibilityParts = [model.displayName, "\(model.version) - \(model.bundleIdentifier)"]
         if !model.uiRemark.isEmpty {
             accessibilityParts.append(model.uiRemark)
         }
         accessibilityParts.append(model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc)
         detailStack.accessibilityLabel = accessibilityParts.joined(separator: ", ")
-    }
-
-    private static func locationDisplayText(model: LCAppModel) -> String {
-        if !model.uiSpoofLocationName.isEmpty && model.uiSpoofLocationName != "Unknown Location" {
-            return model.uiSpoofLocationName
-        } else {
-            return String(format: "%.4f, %.4f", model.uiSpoofLatitude, model.uiSpoofLongitude)
-        }
     }
 
     private static func extractMainHueColor(appInfo: LCAppInfo, icon: UIImage, darkModeIcon: Bool) -> UIColor {
@@ -346,12 +263,12 @@ final class LCAppBannerRootView: UIView {
 private final class LCAppBannerBadgeView: UIView {
     private let contentView: UIView
 
-    convenience init(symbolName: String, tint: UIColor = .white) {
+    convenience init(symbolName: String) {
         let imageView = UIImageView(image: UIImage(
             systemName: symbolName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 8)
         ))
-        imageView.tintColor = tint
+        imageView.tintColor = .white
         imageView.contentMode = .center
         self.init(contentView: imageView)
     }
@@ -360,7 +277,7 @@ private final class LCAppBannerBadgeView: UIView {
         let label = UILabel()
         label.text = text
         label.textColor = .white
-        label.font = LCAppBannerRootView.roundedFont(size: 9, weight: .heavy)
+        label.font = .systemFont(ofSize: 8)
         label.textAlignment = .center
         self.init(contentView: label)
     }
@@ -377,66 +294,20 @@ private final class LCAppBannerBadgeView: UIView {
 
     private func setupView() {
         translatesAutoresizingMaskIntoConstraints = false
-        layer.cornerRadius = LCDesign.Size.badge / 2
+        layer.cornerRadius = 8
         clipsToBounds = true
         isAccessibilityElement = false
 
         contentView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(contentView)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: LCDesign.Size.badge),
-            heightAnchor.constraint(equalToConstant: LCDesign.Size.badge),
+            widthAnchor.constraint(equalToConstant: 16),
+            heightAnchor.constraint(equalToConstant: 16),
             contentView.leadingAnchor.constraint(equalTo: leadingAnchor),
             contentView.trailingAnchor.constraint(equalTo: trailingAnchor),
             contentView.topAnchor.constraint(equalTo: topAnchor),
             contentView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
-    }
-}
-
-/// Small rounded "folder · container name" tag shown under the version line.
-private final class LCAppBannerChipView: UIView {
-    private let iconView = UIImageView()
-    private let label = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        layer.cornerRadius = LCDesign.Radius.chip
-        layer.cornerCurve = .continuous
-        isAccessibilityElement = false
-
-        iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-        iconView.contentMode = .center
-        iconView.setContentHuggingPriority(.required, for: .horizontal)
-        label.font = .systemFont(ofSize: 11, weight: .medium)
-        label.lineBreakMode = .byTruncatingMiddle
-        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-
-        let stack = UIStackView(arrangedSubviews: [iconView, label])
-        stack.axis = .horizontal
-        stack.spacing = 4
-        stack.alignment = .center
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-            label.widthAnchor.constraint(lessThanOrEqualToConstant: 140)
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        return nil
-    }
-
-    func update(symbolName: String, text: String, tint: UIColor) {
-        iconView.image = UIImage(systemName: symbolName)
-        iconView.tintColor = tint
-        label.text = text
-        label.textColor = tint
-        backgroundColor = tint.withAlphaComponent(0.14)
     }
 }
 
@@ -448,7 +319,7 @@ final class LCAppBannerRunControl: UIControl {
     private var progress = 0.0
 
     override var intrinsicContentSize: CGSize {
-        LCDesign.Size.runButton
+        CGSize(width: 70, height: 32)
     }
 
     override init(frame: CGRect) {
@@ -467,16 +338,9 @@ final class LCAppBannerRunControl: UIControl {
         layer.addSublayer(progressCircleLayer)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        let titleFont = LCAppBannerRootView.roundedFont(size: 15, weight: .bold)
-        let playIcon = NSTextAttachment()
-        playIcon.image = UIImage(
-            systemName: "play.fill",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
-        )?.withTintColor(.white, renderingMode: .alwaysOriginal)
-        let title = NSMutableAttributedString(attachment: playIcon)
-        title.append(NSAttributedString(string: " " + "lc.appBanner.run".loc,
-                                        attributes: [.font: titleFont, .foregroundColor: UIColor.white]))
-        titleLabel.attributedText = title
+        titleLabel.text = "lc.appBanner.run".loc
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
         titleLabel.textAlignment = .center
         titleLabel.adjustsFontSizeToFitWidth = true
         titleLabel.minimumScaleFactor = 0.1
@@ -522,18 +386,9 @@ final class LCAppBannerRunControl: UIControl {
         bounds.insetBy(dx: -4, dy: -6).contains(point)
     }
 
-    override var isHighlighted: Bool {
-        didSet {
-            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.94, y: 0.94) : .identity
-            }
-        }
-    }
-
     func update(color: UIColor, isSigning: Bool, progress: Double, isEnabled: Bool) {
         self.progress = min(max(progress, 0), 1)
         self.isEnabled = isEnabled
-        alpha = isEnabled || isSigning ? 1 : 0.45
 
         baseLayer.backgroundColor = color.withAlphaComponent(isSigning ? 0.2 : 1).cgColor
         progressCircleLayer.backgroundColor = color.cgColor
@@ -550,3 +405,4 @@ final class LCAppBannerRunControl: UIControl {
         setNeedsLayout()
     }
 }
+

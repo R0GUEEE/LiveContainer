@@ -6,7 +6,7 @@
 //
 
 final class BuiltInSideStoreAppInfo : LCAppInfo {
-    @MainActor static let shared = BuiltInSideStoreAppInfo()
+    static let shared = BuiltInSideStoreAppInfo()
 
     private override init() {
         super.init(bundlePath: Bundle.main.bundleURL.appendingPathComponent("Frameworks/SideStoreApp.framework").path)

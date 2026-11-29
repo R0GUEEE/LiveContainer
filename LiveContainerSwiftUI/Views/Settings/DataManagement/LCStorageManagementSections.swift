@@ -114,7 +114,7 @@ struct LCStorageSummarySection: View {
                         .foregroundStyle(.red)
                 }
 
-                if breakdown != nil {
+                if let breakdown {
                     let displayItems = self.displayItems
 
                     if !displayItems.isEmpty {

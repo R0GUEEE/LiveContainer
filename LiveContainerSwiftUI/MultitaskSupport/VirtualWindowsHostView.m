@@ -6,7 +6,6 @@
 //
 #import "DecoratedAppSceneViewController.h"
 #import "VirtualWindowsHostView.h"
-#import "LiveContainerSwiftUI-Swift.h"
 
 @implementation VirtualWindowsHostView
 - (instancetype)init {
@@ -20,9 +19,6 @@
     if(!self.shouldForwardTapAction) return NO;
     // grab the frontmost app window, if it's visible pass this event to it
     UIView *frontmostView = self.subviews.lastObject;
-    if(!frontmostView) {
-        return NO;
-    }
     if(!frontmostView.hidden) {
         DecoratedAppSceneViewController *decoratedVC = (id)frontmostView._viewDelegate;
         [decoratedVC.appSceneVC handleStatusBarTapAction:action];
@@ -36,9 +32,6 @@
         return nil;
     } else {
         self.shouldForwardTapAction = YES;
-        if (event != nil && event.type == UIEventTypeTouches && hitView != nil) {
-            [[MultitaskDockManager shared] noteHostTouchActivity];
-        }
         return hitView;
     }
 }

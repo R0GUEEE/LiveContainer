@@ -18,7 +18,7 @@ struct SafariView: UIViewControllerRepresentable {
         return SFSafariViewController(url: url.wrappedValue)
     }
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: UIViewControllerRepresentableContext<SafariView>) {
-
+        
     }
 }
 
@@ -35,7 +35,7 @@ extension View {
     ) -> some View {
         self.modifier(TextFieldAlertModifier(isPresented: isPresented, title: title, text: text, placeholder: placeholder, action: action, actionCancel: actionCancel))
     }
-
+    
     public func betterFileImporter(
         isPresented: Binding<Bool>,
         types : [UTType],
@@ -46,32 +46,28 @@ extension View {
         self.modifier(DocModifier(isPresented: isPresented, types: types, multiple: multiple, callback: callback, onDismiss: onDismiss))
     }
     
-    func betterContextMenu(menuProvider: @escaping () -> UIMenu, onMenuVisibilityChanged: ((Bool) -> Void)? = nil) -> some View {
-        self.modifier(UIKitContextMenuModifier(menuProvider: menuProvider, onMenuVisibilityChanged: onMenuVisibilityChanged))
-    }
-
     func onBackground(_ f: @escaping () -> Void) -> some View {
         self.onReceive(
             NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification),
             perform: { _ in f() }
         )
     }
-
+    
     func onForeground(_ f: @escaping () -> Void) -> some View {
         self.onReceive(
             NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification),
             perform: { _ in f() }
         )
     }
-
+    
     func rainbow() -> some View {
         self.modifier(RainbowAnimation())
     }
-
+    
     func navigationBarProgressBar(show: Binding<Bool>, progress: Binding<Float>) -> some View {
         self.modifier(NavigationBarProgressModifier(show: show, progress: progress))
     }
-
+    
     func modifier<ModifiedContent: View>(@ViewBuilder body: (_ content: Self) -> ModifiedContent
     ) -> ModifiedContent {
         body(self)
@@ -101,21 +97,12 @@ public struct DocModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         content.onChange(of: isPresented) { isPresented in
-            if isPresented {
-                // A stale controller (dismissed by swipe) must not block the next presentation.
-                self.docController = nil
+            if isPresented, docController == nil {
                 let controller = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
                 controller.allowsMultipleSelection = multiple
                 controller.delegate = delegate
                 self.docController = controller
-                // Present from the top-most controller. The root controller silently refuses to
-                // present while a sheet / settings page is already on screen, so the picker never
-                // appeared from those screens.
-                var presenter = sceneDelegate.window?.rootViewController
-                while let next = presenter?.presentedViewController, !next.isBeingDismissed {
-                    presenter = next
-                }
-                presenter?.present(controller, animated: true)
+                sceneDelegate.window?.rootViewController?.present(controller, animated: true)
             } else if !isPresented, let docController = docController {
                 docController.dismiss(animated: true)
                 self.docController = nil
@@ -161,12 +148,12 @@ public struct TextFieldAlertModifier: ViewModifier {
     let actionCancel: (String?) -> Void
 
     public func body(content: Content) -> some View {
-        content.onChange(of: isPresented) { newValue in
-            if newValue, alertController == nil {
+        content.onChange(of: isPresented) { isPresented in
+            if isPresented, alertController == nil {
                 let alertController = makeAlertController()
                 self.alertController = alertController
-                UIApplication.shared.lcTopmostViewController(in: sceneDelegate.window)?.present(alertController, animated: true)
-            } else if !newValue, let alertController = alertController {
+                sceneDelegate.window?.rootViewController?.present(alertController, animated: true)
+            } else if !isPresented, let alertController = alertController {
                 alertController.dismiss(animated: true)
                 self.alertController = nil
             }
@@ -204,7 +191,7 @@ struct NavigationBarProgressModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background { NavigationBarProgressView(show: $show, progress: $progress) }
+            .background(NavigationBarProgressView(show: $show, progress: $progress))
     }
 }
 
@@ -286,57 +273,22 @@ struct RainbowAnimation: ViewModifier {
     func body(content: Content) -> some View {
     // 3
         let gradient = LinearGradient(gradient: Gradient(colors: hueColors+hueColors), startPoint: .leading, endPoint: .trailing)
-        return content.overlay {
-            GeometryReader { proxy in
-                ZStack {
-                    gradient
+        return content.overlay(GeometryReader { proxy in
+            ZStack {
+                gradient
     // 4
-                        .frame(width: 2*proxy.size.width)
+                    .frame(width: 2*proxy.size.width)
     // 5
-                        .offset(x: self.isOn ? -proxy.size.width : 0)
-                }
+                    .offset(x: self.isOn ? -proxy.size.width : 0)
             }
-        }
+        })
     // 6
         .onAppear {
             withAnimation(self.animation) {
                 self.isOn = true
             }
         }
-        .mask { content }
-    }
-}
-
-extension UIApplication {
-    func lcTopmostViewController(in window: UIWindow? = nil) -> UIViewController? {
-        let targetWindow = window ?? connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .sorted { $0.activationState == .foregroundActive && $1.activationState != .foregroundActive }
-            .flatMap { $0.windows }
-            .first(where: { $0.isKeyWindow }) ?? (connectedScenes.first as? UIWindowScene)?.windows.first
-        var top = targetWindow?.rootViewController
-        while let presented = top?.presentedViewController {
-            top = presented
-        }
-        return top
-    }
-}
-
-extension FileManager {
-    func nextAvailableCopyURL(for url: URL, isDirectory: Bool) -> URL {
-        let dir = url.deletingLastPathComponent()
-        let baseName = isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
-        let ext = isDirectory ? "" : url.pathExtension
-        var index = 1
-        while true {
-            let suffix = index == 1 ? "-copy" : "-copy-\(index)"
-            let candidateName = ext.isEmpty ? "\(baseName)\(suffix)" : "\(baseName)\(suffix).\(ext)"
-            let candidateURL = dir.appendingPathComponent(candidateName, isDirectory: isDirectory)
-            if !fileExists(atPath: candidateURL.path) {
-                return candidateURL
-            }
-            index += 1
-        }
+        .mask(content)
     }
 }
 
@@ -357,86 +309,13 @@ struct ActivityViewController: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: UIViewControllerRepresentableContext<ActivityViewController>) {}
 }
 
+private class SizedHostingController<Content: View>: UIHostingController<Content> {
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
 
-private struct UIKitContextMenuModifier : ViewModifier {
-    let menuProvider: () -> UIMenu
-    let onMenuVisibilityChanged: ((Bool) -> Void)?
-    
-    func body(content: Content) -> some View {
-        UIKitContextMenuContainer(menuProvider: menuProvider, onMenuVisibilityChanged: onMenuVisibilityChanged, content: content)
-    }
-}
-
-private struct UIKitContextMenuContainer<Content: View>: UIViewControllerRepresentable {
-    let menuProvider: () -> UIMenu
-    let onMenuVisibilityChanged: ((Bool) -> Void)?
-    let content: Content
-
-    init(menuProvider: @escaping () -> UIMenu, onMenuVisibilityChanged: ((Bool) -> Void)?, content: Content) {
-        self.menuProvider = menuProvider
-        self.onMenuVisibilityChanged = onMenuVisibilityChanged
-        self.content = content
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(menuProvider: menuProvider, onMenuVisibilityChanged: onMenuVisibilityChanged)
-    }
-
-    func makeUIViewController(context: Context) -> UIHostingController<Content> {
-        let controller: UIHostingController<Content>
-        
-        if #available(iOS 16.0, *) {
-            controller = UIHostingController(rootView: content)
-            controller.sizingOptions = [.intrinsicContentSize]
-        } else {
-            controller = SizedHostingController(rootView: content)
-        }
-        controller.view.backgroundColor = .clear
-        controller.view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: UIHostingController<Content>, context: Context) {
-        uiViewController.rootView = content
-        context.coordinator.menuProvider = menuProvider
-        context.coordinator.onMenuVisibilityChanged = onMenuVisibilityChanged
-    }
-
-    @available(iOS 16.0, *)
-    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIHostingController<Content>, context: Context) -> CGSize? {
-        let targetSize = CGSize(
-            width: proposal.width ?? UIView.layoutFittingCompressedSize.width,
-            height: proposal.height ?? UIView.layoutFittingCompressedSize.height
-        )
-
-        return uiViewController.sizeThatFits(in: targetSize)
-    }
-
-    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
-        var menuProvider: () -> UIMenu
-        var onMenuVisibilityChanged: ((Bool) -> Void)?
-
-        init(menuProvider: @escaping () -> UIMenu, onMenuVisibilityChanged: ((Bool) -> Void)?) {
-            self.menuProvider = menuProvider
-            self.onMenuVisibilityChanged = onMenuVisibilityChanged
-        }
-
-        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-            UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-                self.menuProvider()
-            }
-        }
-        
-        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
-            onMenuVisibilityChanged?(true)
-        }
-        
-        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
-            onMenuVisibilityChanged?(false)
-        }
-        
-        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, didEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
-            onMenuVisibilityChanged?(false)
+        let size = sizeThatFits(in: UIView.layoutFittingCompressedSize)
+        if preferredContentSize != size {
+            preferredContentSize = size
         }
     }
 }
@@ -466,13 +345,13 @@ extension UIViewController {
             return nil
         }
 
-        return await withCheckedContinuation { continuation in
+        return await withUnsafeContinuation { continuation in
             let finishConfirmation =  { (result: Bool?, alert: UIAlertController?) in
                 alert?.dismiss(animated: true) {
                     continuation.resume(returning: result)
                 }
             }
-
+            
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: confirmTitle, style: .destructive) { [weak alert] _ in
                 finishConfirmation(true, alert)

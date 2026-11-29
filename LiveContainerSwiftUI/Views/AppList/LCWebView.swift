@@ -5,105 +5,27 @@
 //
 
 import SwiftUI
-import WebKit
-
-@MainActor
-private final class WebViewControllerModel: ObservableObject {
-    let webView = WKWebView()
-    @Published var loadStatus = 0.0
-    @Published var pageURL: URL?
-    @Published var canGoBack = false
-    @Published var canGoForward = false
-    @Published var isLoading = false
-    @Published var pageTitle = ""
-
-    private var delegate: WebViewDelegate?
-    private var observations: [NSKeyValueObservation] = []
-
-    func configure(
-        urlSchemeHandler: @escaping @MainActor (URL) async -> Void,
-        universalLinkHandler: @escaping @MainActor (URL, [String]) async -> Void
-    ) {
-        if observations.isEmpty {
-            observations = [
-                webView.observe(\.estimatedProgress, options: [.initial, .new]) { [weak self] _, _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.loadStatus = self.webView.estimatedProgress
-                    }
-                },
-                webView.observe(\.url, options: [.initial, .new]) { [weak self] _, _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.pageURL = self.webView.url
-                    }
-                },
-                webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] _, _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.canGoBack = self.webView.canGoBack
-                    }
-                },
-                webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] _, _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.canGoForward = self.webView.canGoForward
-                    }
-                },
-                webView.observe(\.isLoading, options: [.initial, .new]) { [weak self] _, _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.isLoading = self.webView.isLoading
-                    }
-                }
-            ]
-        }
-
-        let navDelegate = WebViewDelegate(
-            onTitleChange: { [weak self] title in
-                self?.pageTitle = title
-            },
-            urlSchemeHandler: urlSchemeHandler,
-            universalLinkHandler: universalLinkHandler
-        )
-        self.delegate = navDelegate
-        self.webView.navigationDelegate = navDelegate
-    }
-
-    func loadURL(_ url: URL) {
-        webView.load(URLRequest(url: url))
-    }
-
-    func reload() {
-        webView.reload()
-    }
-
-    func stopLoading() {
-        webView.stopLoading()
-    }
-
-    func goBack() {
-        webView.goBack()
-    }
-
-    func goForward() {
-        webView.goForward()
-    }
-}
+@preconcurrency import WebKit
 
 struct LCWebView: View {
-    @StateObject private var webController = WebViewControllerModel()
+    @State private var webView : WebView
     @State private var didAppear = false
     
     @Binding var url : URL
     @Binding var isPresent: Bool
+    @State private var loadStatus = 0.0
     @State private var uiLoadStatus = 0.0
+    @State private var pageTitle = ""
+    @State private var pageURL: URL?
+    @State private var canGoBack = false
+    @State private var canGoForward = false
+    @State private var isLoading = false
     @State private var showShareSheet = false
     
-    @StateObject private var runAppAlert = YesNoHelper()
+    @State private var runAppAlert = YesNoHelper()
     @State private var runAppAlertMsg = ""
     
-    @StateObject private var installAppAlert = YesNoHelper()
+    @State private var installAppAlert = YesNoHelper()
     @State private var installAppAlertMsg = ""
     
     @State private var errorShow = false
@@ -117,6 +39,7 @@ struct LCWebView: View {
     var itmsServicesHandler: ((String) async -> Void)?
     
     init(url: Binding<URL>, isPresent: Binding<Bool>, itmsServicesHandler: ((String) async -> Void)? = nil) {
+        self._webView = State(initialValue: WebView())
         self._url = url
         self._isPresent = isPresent
         self.itmsServicesHandler = itmsServicesHandler
@@ -128,7 +51,7 @@ struct LCWebView: View {
             ZStack {
                 // Extend the web view itself under the bars and the home indicator.
                 // Scroll insets keep the first and last page content reachable.
-                WebView(webView: webController.webView, contentInsets: UIEdgeInsets(
+                webView.withContentInsets(UIEdgeInsets(
                     top: geometry.safeAreaInsets.top + navigationBarHeight,
                     left: geometry.safeAreaInsets.leading,
                     bottom: geometry.safeAreaInsets.bottom + bottomBarHeight,
@@ -144,12 +67,12 @@ struct LCWebView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
-        .background { Color(.systemBackground) }
+        .background(Color(.systemBackground))
         .onAppear {
             if !didAppear {
                 onViewAppear()
                 didAppear = true
-                webController.loadURL(url)
+                webView.loadURL(url: url)
             }
         }
         .sheet(isPresented: $showShareSheet) {
@@ -186,72 +109,70 @@ struct LCWebView: View {
     }
     
     private var currentURL: URL {
-        webController.pageURL ?? url
+        pageURL ?? url
     }
 
     private var navigationBar: some View {
-        LCGlassContainer {
-            HStack(spacing: 8) {
-                Button {
-                    isPresent = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 44, height: 44)
-                        .modifier(LCWebViewGlassBackground(shape: Circle(), isInteractive: true))
-                }
+        HStack(spacing: 8) {
+            Button {
+                isPresent = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .modifier(LCWebViewGlassBackground(shape: Circle(), isInteractive: true))
+            }
 
-                VStack(spacing: 3) {
-                    Text(webController.pageTitle.isEmpty ? (currentURL.host ?? currentURL.absoluteString) : webController.pageTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 4) {
-                        if currentURL.scheme?.lowercased() == "https" {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 9))
-                        }
-                        Text(currentURL.host ?? currentURL.absoluteString)
-                            .font(.caption)
+            VStack(spacing: 3) {
+                Text(pageTitle.isEmpty ? (currentURL.host ?? currentURL.absoluteString) : pageTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 4) {
+                    if currentURL.scheme == "https" {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9))
                     }
-                    .foregroundStyle(.secondary)
+                    Text(currentURL.host ?? currentURL.absoluteString)
+                        .font(.caption)
                 }
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .padding(.horizontal, 12)
-                .modifier(LCWebViewGlassBackground(shape: Capsule()))
-                Button {
-                    if webController.isLoading {
-                        webController.stopLoading()
-                    } else {
-                        webController.reload()
-                    }
-                } label: {
-                    if webController.isLoading {
-                        Image(systemName: "xmark")
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                    }
+                .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .padding(.horizontal, 12)
+            .modifier(LCWebViewGlassBackground(shape: Capsule()))
+            Button {
+                if isLoading {
+                    webView.webView.stopLoading()
+                } else {
+                    webView.reload()
                 }
-                .font(.system(size: 20, weight: .medium))
-                .frame(width: 44, height: 44)
-                .modifier(LCWebViewGlassBackground(shape: Circle(), isInteractive: true))
-                
+            } label: {
+                if isLoading {
+                    Image(systemName: "xmark")
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .buttonStyle(.plain)
-            .overlay(alignment: .bottom) {
-                ProgressView(value: uiLoadStatus)
-                    .progressViewStyle(.linear)
-                    .opacity(webController.isLoading ? 1 : 0)
-                    .scaleEffect(y: 0.5, anchor: .bottom)
-                    .allowsHitTesting(false)
-            }
+            .font(.system(size: 20, weight: .medium))
+            .frame(width: 44, height: 44)
+            .modifier(LCWebViewGlassBackground(shape: Circle(), isInteractive: true))
+            
         }
-        .onChange(of: webController.loadStatus) { newValue in
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            ProgressView(value: uiLoadStatus)
+                .progressViewStyle(.linear)
+                .opacity(isLoading ? 1 : 0)
+                .scaleEffect(y: 0.5, anchor: .bottom)
+                .allowsHitTesting(false)
+        }
+        .onChange(of: loadStatus) { newValue in
             if newValue > uiLoadStatus {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     uiLoadStatus = newValue
@@ -263,68 +184,62 @@ struct LCWebView: View {
     }
 
     private var bottomBar: some View {
-        LCGlassContainer {
-            HStack {
-                Button(action: webController.goBack) {
-                    Image(systemName: "chevron.backward")
-                        .frame(width: 44, height: 44)
-                }
-                .disabled(!webController.canGoBack)
-
-                Spacer(minLength: 0)
-                Button(action: webController.goForward) {
-                    Image(systemName: "chevron.forward")
-                        .frame(width: 44, height: 44)
-                }
-                .disabled(!webController.canGoForward)
-
-                Spacer(minLength: 0)
-                Button {
-                    showShareSheet = true
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .frame(width: 44, height: 44)
-                }
-
-                Spacer(minLength: 0)
-                Button {
-                    UIApplication.shared.open(currentURL)
-                } label: {
-                    Image(systemName: "safari")
-                        .frame(width: 44, height: 44)
-                }
-                .disabled(!["http", "https"].contains((currentURL.scheme ?? "").lowercased()))
+        HStack {
+            Button(action: webView.goBack) {
+                Image(systemName: "chevron.backward")
+                    .frame(width: 44, height: 44)
             }
-            .font(.system(size: 20))
-            .frame(maxWidth: 420)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 2)
-            .modifier(LCWebViewGlassBackground(shape: Capsule(), isInteractive: true))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .buttonStyle(.plain)
+            .disabled(!canGoBack)
+
+            Spacer(minLength: 0)
+            Button(action: webView.goForward) {
+                Image(systemName: "chevron.forward")
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(!canGoForward)
+
+            Spacer(minLength: 0)
+            Button {
+                showShareSheet = true
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .frame(width: 44, height: 44)
+            }
+
+            Spacer(minLength: 0)
+            Button {
+                UIApplication.shared.open(currentURL)
+            } label: {
+                Image(systemName: "safari")
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(!["http", "https"].contains(currentURL.scheme ?? ""))
         }
+        .font(.system(size: 20))
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 2)
+        .modifier(LCWebViewGlassBackground(shape: Capsule(), isInteractive: true))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
     }
 
     func onViewAppear() {
-        webController.configure(
-            urlSchemeHandler: { url in
-                await onURLSchemeDetected(url: url)
-            },
-            universalLinkHandler: { url, bundleIDs in
-                await onUniversalLinkDetected(url: url, bundleIDs: bundleIDs)
-            }
-        )
+        let observer = WebViewLoadObserver(loadStatus: $loadStatus, pageURL: $pageURL, canGoBack: $canGoBack, canGoForward: $canGoForward, isLoading: $isLoading, webView: webView.webView)
+        let webViewDelegate = WebViewDelegate(pageTitle: $pageTitle, urlSchemeHandler: onURLSchemeDetected, universalLinkHandler: onUniversalLinkDetected)
+        webView.setDelegate(delegete: webViewDelegate)
+        webView.setObserver(observer: observer)
     }
 
     func launchToApp(app: LCAppModel, url: URL) async {
         let bundleId = app.appInfo.relativeBundlePath!
         if let runningLC = LCSharedUtils.getContainerUsingLCScheme(withFolderName: app.uiDefaultDataFolder){
             let encodedUrl = Data(url.absoluteString.utf8).base64EncodedString()
-            if let urlToOpen = URL(string: "\(runningLC)://livecontainer-launch?bundle-name=\(bundleId)&open-url=\(encodedUrl)"),
-               await UIApplication.shared.open(urlToOpen) {
+            if let urlToOpen = URL(string: "\(runningLC)://livecontainer-launch?bundle-name=\(bundleId)&open-url=\(encodedUrl)"), UIApplication.shared.canOpenURL(urlToOpen) {
                 NSLog("[LC] urlToOpen = \(urlToOpen.absoluteString)")
+                await UIApplication.shared.open(urlToOpen)
                 isPresent = false
                 return
             }
@@ -343,7 +258,7 @@ struct LCWebView: View {
         var appToLaunch : LCAppModel? = nil
         var appListsToConsider = [sharedModel.apps]
         
-        if url.scheme?.lowercased() == "itms-services", let handler = itmsServicesHandler {
+        if url.scheme == "itms-services", let handler = itmsServicesHandler {
             installAppAlertMsg = "lc.webView.installAppDesc"
             
             if let doInstall = await installAppAlert.open(), !doInstall {
@@ -354,15 +269,15 @@ struct LCWebView: View {
             return
         }
         
-        if sharedModel.isHiddenAppUnlocked {
+        if sharedModel.isHiddenAppUnlocked || !LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
             appListsToConsider.append(sharedModel.hiddenApps)
         }
         appLoop:
         for appList in appListsToConsider {
             for app in appList {
-                if let schemes = app.appInfo.urlSchemes(), let targetScheme = url.scheme {
+                if let schemes = app.appInfo.urlSchemes() {
                     for scheme in schemes {
-                        if let scheme = scheme as? String, scheme.caseInsensitiveCompare(targetScheme) == .orderedSame {
+                        if let scheme = scheme as? String, scheme == url.scheme {
                             appToLaunch = app
                             break appLoop
                         }
@@ -373,7 +288,7 @@ struct LCWebView: View {
     
         
         guard let appToLaunch = appToLaunch else {
-            errorInfo = "lc.appList.schemeCannotOpenError %@".localizeWithFormat(url.scheme ?? "")
+            errorInfo = "lc.appList.schemeCannotOpenError %@".localizeWithFormat(url.scheme!)
             errorShow = true
             return
         }
@@ -406,7 +321,7 @@ struct LCWebView: View {
         for app in sharedModel.apps {
             bundleIDToAppDict[app.appInfo.bundleIdentifier()!] = app
         }
-        if sharedModel.isHiddenAppUnlocked {
+        if !LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") || sharedModel.isHiddenAppUnlocked {
             for app in sharedModel.hiddenApps {
                 bundleIDToAppDict[app.appInfo.bundleIdentifier()!] = app
             }
@@ -614,5 +529,30 @@ struct WebView: UIViewRepresentable {
             scrollView.contentOffset.y = -contentInsets.top
         }
     }
+
+    func withContentInsets(_ insets: UIEdgeInsets) -> WebView {
+        var view = self
+        view.contentInsets = insets
+        return view
+    }
+    
+    func reload() {
+        webView.reload()
+    }
+    
+    func goBack(){
+        webView.goBack()
+    }
+    
+    func goForward(){
+        webView.goForward()
+    }
+    
+    
+    func loadURL(url: URL) {
+        webView.load(URLRequest(url: url))
+    }
+    
+
 }
 

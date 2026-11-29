@@ -9,7 +9,7 @@ import Combine
 
 struct LCCustomSortView: View {
     @EnvironmentObject private var sharedModel: SharedModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) var presentationMode
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     
     // Local state for editing without modifying shared model
@@ -17,7 +17,7 @@ struct LCCustomSortView: View {
     @State private var localHiddenApps: [LCAppModel] = []
     
     var body: some View {
-        LCNavStack {
+        NavigationView {
             Form {
                 // Visible apps section
                 if !localApps.isEmpty {
@@ -131,7 +131,7 @@ struct LCCustomSortView: View {
     }
     
     private func cancelChanges() {
-        dismiss()
+        presentationMode.wrappedValue.dismiss()
     }
     
     private func saveChanges() {
@@ -143,6 +143,6 @@ struct LCCustomSortView: View {
         manager.customSortOrder = newCustomOrder
         manager.appSortType = .custom
         
-        dismiss()
+        presentationMode.wrappedValue.dismiss()
     }
 }

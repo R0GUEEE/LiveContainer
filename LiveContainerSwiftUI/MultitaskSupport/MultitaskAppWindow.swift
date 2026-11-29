@@ -42,57 +42,14 @@ struct MultitaskAppInfo {
     }
 }
 
-// Per-window status bar / home indicator state for native window mode.
-@available(iOS 16.1, *)
-class NativeWindowOverlayState: ObservableObject {
-    weak var appSceneVC: AppSceneViewController?
-    @Published private(set) var statusBarHidden = false
-    @Published private(set) var homeIndicatorHidden = false
-    private var timer: Timer?
-
-    init() {
-        // Client settings have no reliable change callback across iOS versions, so poll.
-        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-            self?.update()
-        }
-    }
-
-    deinit {
-        timer?.invalidate()
-    }
-
-    private func update() {
-        var hideStatusBar = false
-        var hideHomeIndicator = false
-        if let vc = appSceneVC {
-            let mode = LCFullscreenStatusBarMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCFullscreenStatusBarMode")) ?? .followApp
-            switch mode {
-            case .followApp:
-                hideStatusBar = vc.clientPrefersStatusBarHidden()
-                hideHomeIndicator = vc.clientPrefersHomeIndicatorAutoHidden()
-            case .alwaysHide:
-                hideStatusBar = true
-                hideHomeIndicator = true
-            case .alwaysShow:
-                break
-            }
-        }
-        if hideStatusBar != statusBarHidden { statusBarHidden = hideStatusBar }
-        if hideHomeIndicator != homeIndicatorHidden { homeIndicatorHidden = hideHomeIndicator }
-    }
-}
-
 @available(iOS 16.1, *)
 struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     @Binding var show: Bool
-    let overlayState: NativeWindowOverlayState
     let bundleId: String
     let dataUUID: String
     let initSize: CGSize
-    let hostScene: UIWindowScene?
     let onAppInitialize: (Int32, Error?) -> Void
     
-    @MainActor
     class Coordinator: NSObject, AppSceneViewControllerDelegate {
         let onExit: () -> Void
         let onAppInitialize: (Int32, Error?) -> Void
@@ -119,8 +76,7 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
                 settings.peripheryInsets = defaultInsets
                 settings.safeAreaInsetsPortrait = defaultInsets
                 settings.deviceOrientation = UIDevice.current.orientation
-                let orientation = vc.view.window?.windowScene?.interfaceOrientation ?? .portrait
-                settings.setInterfaceOrientation(orientation)
+                settings.setInterfaceOrientation(UIApplication.shared.statusBarOrientation)
                 if(settings.interfaceOrientation().isLandscape) {
                     settings.setFrame(CGRect(x: 0, y: 0, width: vc.view.frame.size.height, height: vc.view.frame.size.width))
                 } else {
@@ -128,23 +84,13 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
                 }
             }
             // fix live resize
-            if !vc.emulatedViewportEnabled {
-                vc.contentView?.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            }
+            vc.contentView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         }
         
-        func appSceneVC(_ vc: AppSceneViewController, didUpdateFrom settings: UIMutableApplicationSceneSettings, transitionContext context: Any?, lifecycleActionType actionType: UInt32) {
-            guard let scene = vc.presenter?.scene else { return }
+        func appSceneVC(_ vc: AppSceneViewController!, didUpdateFrom settings: UIMutableApplicationSceneSettings!, transitionContext context: Any!, lifecycleActionType actionType: UInt32) {
             settings.interruptionPolicy = 0
-            if vc.emulatedViewportEnabled && vc.hasSpoofedViewport {
-                let vp = vc.emulatedViewportSize
-                let portraitW = min(vp.width, vp.height)
-                let portraitH = max(vp.width, vp.height)
-                settings.setFrame(CGRect(x: 0, y: 0, width: portraitW, height: portraitH))
-                vc.applyViewportLayout(forAvailableSize: vc.view.bounds.size, interfaceOrientation: settings.interfaceOrientation())
-            }
             //settings.peripheryInsets = vc.view.window?.safeAreaInsets ?? .zero
-            scene.updateSettings(settings, withTransitionContext: context, completion: nil)
+            vc.presenter.scene.updateSettings(settings, withTransitionContext: context, completion: nil)
             // Not sure what actionType 2 is, but it's only set when this scene enters foreground, so we can pass URL scheme here
             if actionType == 2, let launchUrl = UserDefaults.standard.string(forKey: "launchAppUrlScheme") {
                 UserDefaults.standard.removeObject(forKey: "launchAppUrlScheme")
@@ -160,9 +106,7 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     }
     
     func makeUIViewController(context: Context) -> UIViewController {
-        let vc: AppSceneViewController = AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, hostScene: hostScene, delegate: context.coordinator)
-        overlayState.appSceneVC = vc
-        return vc
+        return AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, delegate: context.coordinator)
     }
     
     func updateUIViewController(_ vc: UIViewController, context _: Context) {
@@ -182,7 +126,6 @@ struct MultitaskAppWindow: View {
     @State var errorMessage: String? = nil
     @State private var hasScheduledAutoClose = false
     @State private var didRequestManualClose = false
-    @StateObject private var overlayState = NativeWindowOverlayState()
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @Environment(\.openWindow) var openWindow
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -199,30 +142,22 @@ struct MultitaskAppWindow: View {
         let isVirtualWindowMode = multitaskMode == .virtualWindow
         if show, let appInfo {
             GeometryReader { geometry in
-                // Pass full geometry to the native VC.
-                ZStack {
-                    Color.black
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    AppSceneViewSwiftUI(show: $show, overlayState: overlayState, bundleId: appInfo.bundleId, dataUUID: appInfo.dataUUID, initSize: geometry.size,
-                                        hostScene: sceneDelegate.window?.windowScene,
-                                        onAppInitialize: { pid, error in
-                        DispatchQueue.main.async {
-                            if error == nil {
-                                self.pid = Int(pid)
-                            } else {
-                                self.errorMessage = error?.localizedDescription
-                            }
-                            DataManager.shared.model.pidCallback?(NSNumber(value: pid), error)
-                            DataManager.shared.model.pidCallback = nil
+                AppSceneViewSwiftUI(show: $show, bundleId: appInfo.bundleId, dataUUID: appInfo.dataUUID, initSize: geometry.size,
+                                    onAppInitialize: { pid, error in
+                    DispatchQueue.main.async {
+                        if error == nil {
+                            self.pid = Int(pid)
+                        } else {
+                            self.errorMessage = error?.localizedDescription
                         }
-                    })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                        DataManager.shared.model.pidCallback?(NSNumber(value: pid), error)
+                        DataManager.shared.model.pidCallback = nil
+                    }
+                })
+                .background(.black)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea(.all, edges: .all)
-            .statusBarHidden(overlayState.statusBarHidden)
-            .persistentSystemOverlays(overlayState.homeIndicatorHidden ? .hidden : .automatic)
             .navigationTitle(Text("\(appInfo.displayName) - \(String(pid))"))
             .onReceive(pub) { out in
                 if let scene1 = sceneDelegate.window?.windowScene, let scene2 = out.object as? UIWindowScene, scene1 == scene2 {
@@ -230,7 +165,7 @@ struct MultitaskAppWindow: View {
                 }
             }
             
-        } else if skipTerminatedScreen, appInfo != nil {
+        } else if skipTerminatedScreen && isVirtualWindowMode, appInfo != nil {
             Color.clear
                 .ignoresSafeArea(.all, edges: .all)
                 .onAppear {
@@ -240,7 +175,7 @@ struct MultitaskAppWindow: View {
                     }
                     if !hasScheduledAutoClose {
                         hasScheduledAutoClose = true
-                        Task { @MainActor in
+                        DispatchQueue.main.async {
                             requestSceneDestruction(isManual: false)
                         }
                     }
@@ -270,13 +205,13 @@ struct MultitaskAppWindow: View {
                     if DataManager.shared.model.mainWindowOpened {
                         requestSceneDestruction()
                     } else {
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: UInt64(300) * 1_000_000)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                             if !DataManager.shared.model.mainWindowOpened {
                                 openWindow(id: "Main")
                             }
-                            try? await Task.sleep(nanoseconds: UInt64(300) * 1_000_000)
-                            requestSceneDestruction()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                requestSceneDestruction()
+                            }
                         }
                     }
                 }
@@ -295,18 +230,17 @@ struct MultitaskAppWindow: View {
     }
 }
 
-import os
-
 @objcMembers
-final class MultitaskRelaunchManager: NSObject {
-    private static let pendingKeysLock = OSAllocatedUnfairLock(initialState: Set<String>())
+class MultitaskRelaunchManager: NSObject {
+    private static var pendingKeys: Set<String> = []
+    private static let pendingLock = NSLock()
     
     static func scheduleRelaunchIfNeeded(bundleId: String, dataUUID: String, isManualTermination: Bool) {
         let defaults = LCUtils.appGroupUserDefault
         let multitaskMode = MultitaskMode(rawValue: defaults.integer(forKey: "LCMultitaskMode")) ?? .virtualWindow
         guard defaults.bool(forKey: "LCSkipTerminatedScreen"),
               defaults.bool(forKey: "LCRestartTerminatedApp"),
-              multitaskMode == .virtualWindow || multitaskMode == .nativeWindow,
+              multitaskMode == .virtualWindow,
               !isManualTermination else { return }
         
         let key = "\(bundleId)#\(dataUUID)"
@@ -320,19 +254,24 @@ final class MultitaskRelaunchManager: NSObject {
     }
     
     private static func markPendingIfNeeded(key: String) -> Bool {
-        pendingKeysLock.withLock { $0.insert(key).inserted }
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        if pendingKeys.contains(key) {
+            return false
+        }
+        pendingKeys.insert(key)
+        return true
     }
     
     private static func clearPending(key: String) {
-        pendingKeysLock.withLock {
-            _ = $0.remove(key)
-        }
+        pendingLock.lock()
+        pendingKeys.remove(key)
+        pendingLock.unlock()
     }
     
-    @MainActor
     private static func relaunchApp(bundleId: String, dataUUID: String) async {
-        guard let appModel = lookupAppModel(bundleId: bundleId),
-              (appModel.appInfo.lastLaunched?.distance(to: .now) ?? .infinity) > 2
+        guard let appModel = await MainActor.run(body: { lookupAppModel(bundleId: bundleId) }),
+              appModel.appInfo.lastLaunched.distance(to: .now) > 2
         else {
             return
         }

@@ -8,7 +8,7 @@
 import LocalAuthentication
 
 extension LCUtils {
-    public static let appGroupUserDefault = UserDefaults.lcShared() ?? UserDefaults.init(suiteName: LCSharedUtils.appGroupID()) ?? UserDefaults.standard
+    public static let appGroupUserDefault = UserDefaults.init(suiteName: LCSharedUtils.appGroupID()) ?? UserDefaults.standard
     
     public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {
         guard LCSharedUtils.certificatePassword() != nil else {
@@ -29,37 +29,27 @@ extension LCUtils {
         
         // check if re-sign is needed
         // if signature is invalid, we need to re-sign. dylib and framework's main binary are supported
+        let fileURLs = try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil)
+
         var filesToSign: [URL] = []
-
-        guard let enumerator = fm.enumerator(at: tweakFolderUrl, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
-            return
-        }
-
-        while let next = enumerator.nextObject() as? URL {
-            var fileURL = next
+        
+        for fileURL in fileURLs {
+            var fileURL = fileURL
             let attributes = try fm.attributesOfItem(atPath: fileURL.path)
             let fileType = attributes[.type] as? FileAttributeType
             if(fileType != FileAttributeType.typeDirectory && fileType != FileAttributeType.typeRegular) {
                 continue
             }
             let name = fileURL.lastPathComponent
-            if name.hasSuffix(".disabled") {
-                if fileType == FileAttributeType.typeDirectory {
-                    enumerator.skipDescendants()
-                }
-                continue
-            }
             let baseName = name.hasSuffix(".disabled") ? String(name.dropLast(".disabled".count)) : name
             if(fileType == FileAttributeType.typeDirectory) {
                 if(!baseName.hasSuffix(".framework")) {
                     continue
                 }
                 guard let frameworkBundle = Bundle(url: fileURL), let executableURL = frameworkBundle.executableURL else {
-                    enumerator.skipDescendants()
                     continue
                 }
                 fileURL = executableURL
-                enumerator.skipDescendants()
             } else if (fileType == FileAttributeType.typeRegular && !baseName.hasSuffix(".dylib")) {
                 continue
             }
@@ -178,26 +168,28 @@ extension LCUtils {
         }
     }
     
-    public static func removeAppKeychain(
-        dataUUID label: String,
-        keychainGroupId: Int = -1,
-        wipeEntireGroup: Bool = false
-    ) {
-        LCSharedUtils.removeKeychainItems(
-            forContainerUUID: label,
-            keychainGroupId: keychainGroupId,
-            wipeEntireGroup: wipeEntireGroup
-        )
+    public static func removeAppKeychain(dataUUID label: String) {
+        [kSecClassGenericPassword, kSecClassInternetPassword, kSecClassCertificate, kSecClassKey, kSecClassIdentity].forEach {
+          let status = SecItemDelete([
+            kSecClass as String: $0,
+            "alis": label,
+          ] as CFDictionary)
+          if status != errSecSuccess && status != errSecItemNotFound {
+              //Error while removing class $0
+              NSLog("[LC] Failed to find keychain items: \(status)")
+          }
+        }
     }
     
     public static func forEachInstalledLC(isFree: Bool, block: (String, inout Bool) -> Void) {
-        for scheme in (LCSharedUtils.lcUrlSchemes() ?? []) {
+        for scheme in LCSharedUtils.lcUrlSchemes() {
             if scheme == UserDefaults.lcAppUrlScheme() {
                 continue
             }
             
             // Check if the app is installed
-            guard LCUtils.isAppSchemeInstalled(scheme) else {
+            guard let url = URL(string: "\(scheme)://"),
+                  UIApplication.shared.canOpenURL(url) else {
                 continue
             }
             
@@ -214,9 +206,8 @@ extension LCUtils {
             }
         }
     }
-
-    @MainActor
-    public static func askForJIT(withScript script: String? = nil, appName: String? = nil, classicMode: UInt = 0, onServerMessage: (@MainActor (String) -> Void)? = nil) async -> Bool {
+    
+    public static func askForJIT(withScript script: String? = nil, appName: String? = nil, classicMode: UInt = 0, onServerMessage: ((String) -> Void)? = nil) async -> Bool {
         // if LiveContainer is installed by TrollStore
         let tsPath = "\(Bundle.main.bundlePath)/../_TrollStore"
         if (access((tsPath as NSString).utf8String, 0) == 0) {
@@ -228,7 +219,6 @@ extension LCUtils {
               let jitEnabler = JITEnablerType(rawValue: groupUserDefaults.integer(forKey: "LCJITEnablerType")) else {
             return false
         }
-        
         
         if(jitEnabler == .SideJITServer){
             guard
@@ -264,7 +254,7 @@ extension LCUtils {
             onServerMessage?("Please make sure the VPN is connected if the server is not in your local network.")
             
             do {
-
+                
                 onServerMessage?("Contacting JitStreamer-EB server at \(JITStresmerEBAddress)...")
                 
                 let session = URLSession.shared
@@ -298,22 +288,18 @@ extension LCUtils {
                 }
                 return false
                 
-
+                
             } catch {
                 onServerMessage?("Failed to contact JitStreamer-EB server: \(error)")
             }
         } else if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
             guard let appName else { onServerMessage?("Unable to get App Name, Please try again."); return false }
-            let queryValueAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#?"))
-            let encodedAppName = appName.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? appName
-            var launchURLStr = "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(encodedAppName)"
+            var launchURLStr = "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(appName)"
             
             if let script = script, !script.isEmpty {
-                let encodedScript = script.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? script
-                launchURLStr += "&script=\(encodedScript)"
+                launchURLStr += "&script=\(script)"
             }
             
-
             if jitEnabler == .StosDebugLC {
                 let encodedStr = Data(launchURLStr.utf8).base64EncodedString()
 
@@ -341,19 +327,13 @@ extension LCUtils {
                     return false
                 }
                 // check if stosdebug is already running
-                let currentScheme = LCUtils.appUrlScheme()?.lowercased()
                 var freeScheme = LCSharedUtils.getContainerUsingLCScheme(withFolderName: appToLaunch.uiDefaultDataFolder)
-                if freeScheme?.lowercased() == currentScheme {
-                    freeScheme = nil
-                }
                 
                 if(freeScheme == nil) {
                     // if not, try to find a free lc
                     forEachInstalledLC(isFree: true) { scheme, shouldBreak in
-                        if scheme.lowercased() != currentScheme {
-                            freeScheme = scheme
-                            shouldBreak = true
-                        }
+                        freeScheme = scheme
+                        shouldBreak = true
                     }
                 }
                 guard let freeScheme else {
@@ -363,7 +343,7 @@ extension LCUtils {
                 
                 let launchURL = URL(string: "\(freeScheme)://open-url?url=\(encodedStr)")!
                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
-                LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath ?? appToLaunch.bundleIdentifier, forKey: "LCLaunchExtensionBundleID")
+                LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
                 onServerMessage?("JIT acquisition will continue in another LiveContainer.")
                 
@@ -375,12 +355,10 @@ extension LCUtils {
             }
             
         } else if jitEnabler == .StikJIT || jitEnabler == .StikJITLC {
-            let queryValueAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#?"))
             var launchURLStr = "stikjit://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)"
 
             if let script = script, !script.isEmpty {
-                let encodedScript = script.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? script
-                launchURLStr += "&script-data=\(encodedScript)"
+                launchURLStr += "&script-data=\(script)"
             }
             let launchURL : URL
             if jitEnabler == .StikJITLC {
@@ -410,19 +388,13 @@ extension LCUtils {
                     return false
                 }
                 // check if stikdebug is already running
-                let currentScheme = LCUtils.appUrlScheme()?.lowercased()
                 var freeScheme = LCSharedUtils.getContainerUsingLCScheme(withFolderName: appToLaunch.uiDefaultDataFolder)
-                if freeScheme?.lowercased() == currentScheme {
-                    freeScheme = nil
-                }
                 
                 if(freeScheme == nil) {
                     // if not, try to find a free lc
                     forEachInstalledLC(isFree: true) { scheme, shouldBreak in
-                        if scheme.lowercased() != currentScheme {
-                            freeScheme = scheme
-                            shouldBreak = true
-                        }
+                        freeScheme = scheme
+                        shouldBreak = true
                     }
                 }
                 guard let freeScheme else {
@@ -432,7 +404,7 @@ extension LCUtils {
                 
                 launchURL = URL(string: "\(freeScheme)://open-url?url=\(encodedStr)")!
                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
-                LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath ?? appToLaunch.bundleIdentifier, forKey: "LCLaunchExtensionBundleID")
+                LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
                 onServerMessage?("JIT acquisition will continue in another LiveContainer.")
                 
@@ -544,16 +516,11 @@ extension LCUtils {
         }
     }
     
-    @MainActor
     static func openSideStore(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
         let sideStoreApp = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared, delegate: delegate)
         
-        Task { @MainActor in
-            do {
-                try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
-            } catch {
-                NSLog("[LC] Failed to run SideStore: \(error)")
-            }
+        Task {
+            try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
         }
     }
 }

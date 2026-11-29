@@ -14,37 +14,46 @@ final class ShareExtensionViewModel: ObservableObject {
 
     var allApps: [ShareApp] = []
     var sharedDefaults: UserDefaults?
+    var privateDocURL: URL?
+    var privateDocAccessing = false
     var appGroupRootURL: URL?
     weak var currentContext: NSExtensionContext?
-    private var loadTask: Task<Void, Never>?
 
     init() {
-        let defaults = UserDefaults(suiteName: LCSharedUtils.appGroupID())
-        self.sharedDefaults = defaults
-        self.appGroupRootURL = LCSharedUtils.appGroupPath()?.appendingPathComponent("LiveContainer")
+        sharedDefaults = UserDefaults(suiteName: LCSharedUtils.appGroupID())
+        appGroupRootURL = LCSharedUtils.appGroupPath()?.appendingPathComponent("LiveContainer")
+        privateDocURL = Self.resolvePrivateDocURL(sharedDefaults: sharedDefaults)
+        privateDocAccessing = privateDocURL != nil
         reloadApps()
+    }
+
+    deinit {
+        if privateDocAccessing {
+            privateDocURL?.stopAccessingSecurityScopedResource()
+        }
     }
 
     func loadPayload(from context: NSExtensionContext?) {
         if let context {
             currentContext = context
         }
-        let targetContext = context ?? currentContext
-        loadTask?.cancel()
-        loadTask = Task { @MainActor in
+        Task {
             do {
-                let loaded = try await SharePayload.load(from: targetContext)
-                guard !Task.isCancelled else { return }
-                self.payload.kind = loaded
-                if let url = self.payload.sharedURL {
+                let loaded = try await SharePayload.load(from: context)
+                await MainActor.run {
+                    self.payload.kind = loaded
+                }
+                if let url = await MainActor.run(body: { self.payload.sharedURL }) {
                     await refreshRecommendation(for: url)
                 } else {
-                    self.recommendedBundleIDs = []
+                    await MainActor.run {
+                        self.recommendedBundleIDs = []
+                    }
                 }
-            } catch is CancellationError {
-                return
             } catch {
-                self.payload.kind = .failed(error.localizedDescription)
+                await MainActor.run {
+                    self.payload.kind = .failed(error.localizedDescription)
+                }
             }
         }
     }
@@ -111,7 +120,9 @@ final class ShareExtensionViewModel: ObservableObject {
             return
         }
         let bundleIDs = await AssociatedDomainResolver.bundleIDs(for: host)
-        self.recommendedBundleIDs = bundleIDs
+        await MainActor.run {
+            self.recommendedBundleIDs = bundleIDs
+        }
     }
 
     static func authenticateUser() async throws -> Bool {
@@ -142,7 +153,9 @@ final class ShareExtensionViewModel: ObservableObject {
     
     func reloadApps() {
         var apps: [ShareApp] = []
-        apps.append(contentsOf: loadPrivateCatalogApps())
+        if let privateDocURL {
+            apps.append(contentsOf: loadApps(root: privateDocURL, isShared: false))
+        }
         if let appGroupRootURL {
             apps.append(contentsOf: loadApps(root: appGroupRootURL, isShared: true))
         }
@@ -225,78 +238,6 @@ final class ShareExtensionViewModel: ObservableObject {
         "\(app.bundleIdentifier):\(app.relativeBundlePath)"
     }
 
-    private func loadPrivateCatalogApps() -> [ShareApp] {
-        guard let catalog = sharedDefaults?.dictionary(forKey: "LCLaunchAppCatalog") as? [String: [String: Any]] else {
-            return []
-        }
-        let iconsRoot = appGroupRootURL?.appendingPathComponent("LaunchCatalogIcons", isDirectory: true)
-
-        return catalog.compactMap { relativeBundlePath, entry in
-            guard Self.isSafeSingleComponent(relativeBundlePath) else {
-                return nil
-            }
-            if entry["isShared"] as? Bool == true {
-                return nil
-            }
-
-            let rawContainers = (entry["containers"] as? [[String: Any]]) ?? []
-            let parsedContainers: [ShareContainer] = rawContainers.compactMap { dict in
-                guard let folderName = dict["folderName"] as? String,
-                      Self.isSafeSingleComponent(folderName) else {
-                    return nil
-                }
-                let name = (dict["name"] as? String) ?? folderName
-                return ShareContainer(
-                    id: "private|\(folderName)",
-                    folderName: folderName,
-                    name: name,
-                    isShared: false
-                )
-            }
-
-            let usableContainers: [ShareContainer]
-            if !parsedContainers.isEmpty {
-                usableContainers = parsedContainers
-            } else if let fallbackFolder = entry["LCDataUUID"] as? String,
-                      Self.isSafeSingleComponent(fallbackFolder) {
-                usableContainers = [
-                    ShareContainer(
-                        id: "private|\(fallbackFolder)",
-                        folderName: fallbackFolder,
-                        name: fallbackFolder,
-                        isShared: false
-                    )
-                ]
-            } else {
-                usableContainers = []
-            }
-
-            guard !usableContainers.isEmpty else {
-                return nil
-            }
-
-            let iconURL = iconsRoot
-                .map { $0.appendingPathComponent(relativeBundlePath, isDirectory: true) }
-                .flatMap { preferredIconURL(in: $0) }
-
-            return ShareApp(
-                id: "private|\(relativeBundlePath)",
-                relativeBundlePath: relativeBundlePath,
-                displayName: (entry["displayName"] as? String) ?? relativeBundlePath,
-                bundleIdentifier: (entry["bundleIdentifier"] as? String) ?? "Unknown",
-                isShared: false,
-                isHidden: entry["isHidden"] as? Bool ?? false,
-                isLocked: entry["isLocked"] as? Bool ?? false,
-                isJITNeeded: entry["isJITNeeded"] as? Bool ?? false,
-                containers: usableContainers,
-                iconURL: iconURL,
-                lastLaunched: entry["lastLaunched"] as? Date,
-                installationDate: entry["installationDate"] as? Date,
-                isBuiltInSideStore: false
-            )
-        }
-    }
-
     private func loadApps(root: URL, isShared: Bool) -> [ShareApp] {
         let applicationsURL = root.appendingPathComponent("Applications")
         guard let appDirs = try? FileManager.default.contentsOfDirectory(at: applicationsURL, includingPropertiesForKeys: nil) else {
@@ -319,9 +260,7 @@ final class ShareExtensionViewModel: ObservableObject {
         }
         let appInfo = (NSDictionary(contentsOf: appURL.appendingPathComponent("LCAppInfo.plist")) as? [String: Any]) ?? [:]
         let relativeBundlePath = appURL.lastPathComponent
-        let customDisplayName = appInfo["customDisplayName"] as? String
-        let displayName = (customDisplayName?.isEmpty == false ? customDisplayName : nil)
-            ?? (infoPlist["CFBundleDisplayName"] as? String)
+        let displayName = (infoPlist["CFBundleDisplayName"] as? String)
             ?? (infoPlist["CFBundleName"] as? String)
             ?? (infoPlist["CFBundleExecutable"] as? String)
             ?? relativeBundlePath
@@ -348,7 +287,7 @@ final class ShareExtensionViewModel: ObservableObject {
             isLocked: appInfo["isLocked"] as? Bool ?? false,
             isJITNeeded: appInfo["isJITNeeded"] as? Bool ?? false,
             containers: usableContainers,
-            iconURL: iconURL(for: appURL, appInfo: appInfo),
+            iconURL: iconURL(for: appURL),
             lastLaunched: appInfo["lastLaunched"] as? Date,
             installationDate: appInfo["installationDate"] as? Date,
             isBuiltInSideStore: false
@@ -389,26 +328,17 @@ final class ShareExtensionViewModel: ObservableObject {
     }
 
     private func builtInSideStoreIconURL() -> URL? {
-        guard let appGroupRootURL else {
+        guard let privateDocURL else {
             return nil
         }
-        let iconCacheURL = appGroupRootURL
-            .appendingPathComponent("LaunchCatalogIcons", isDirectory: true)
-            .appendingPathComponent("builtinSideStore", isDirectory: true)
+        let iconCacheURL = privateDocURL
+            .appendingPathComponent("SideStore/Library/Caches", isDirectory: true)
+            .appendingPathComponent("BuiltInSideStoreIconCache", isDirectory: true)
         return preferredIconURL(in: iconCacheURL)
     }
 
-    private func iconURL(for appURL: URL, appInfo: [String: Any]) -> URL? {
-        // "LCCustomIcon" mirrors LCCustomIconName in LCAppInfo. An imported icon
-        // is stored here and survives an icon-cache clear, so prefer it directly;
-        // alternate bundle icons fall through to the caches the main app writes.
-        if appInfo["customIconName"] as? String == "LCCustomIcon" {
-            let customIconURL = appURL.appendingPathComponent("LCCustomIcon.png")
-            if FileManager.default.fileExists(atPath: customIconURL.path) {
-                return customIconURL
-            }
-        }
-        return preferredIconURL(in: appURL)
+    private func iconURL(for appURL: URL) -> URL? {
+        preferredIconURL(in: appURL)
     }
 
     private func preferredIconURL(in directory: URL) -> URL? {
@@ -564,11 +494,8 @@ final class ShareExtensionViewModel: ObservableObject {
 
         sharedDefaults?.set("livecontainer", forKey: "LCLaunchExtensionScheme")
         sharedDefaults?.set("builtinSideStore", forKey: "LCLaunchExtensionBundleID")
-        sharedDefaults?.removeObject(forKey: "LCLaunchExtensionContainerName")
         if let launchURLString {
             sharedDefaults?.set(launchURLString, forKey: "LCLaunchExtensionLaunchURL")
-        } else {
-            sharedDefaults?.removeObject(forKey: "LCLaunchExtensionLaunchURL")
         }
         sharedDefaults?.set(Date(), forKey: "LCLaunchExtensionLaunchDate")
 
@@ -626,8 +553,6 @@ final class ShareExtensionViewModel: ObservableObject {
             sharedDefaults?.set(item.container.folderName, forKey: "LCLaunchExtensionContainerName")
             if let launchURLString {
                 sharedDefaults?.set(launchURLString, forKey: "LCLaunchExtensionLaunchURL")
-            } else {
-                sharedDefaults?.removeObject(forKey: "LCLaunchExtensionLaunchURL")
             }
             sharedDefaults?.set(Date(), forKey: "LCLaunchExtensionLaunchDate")
         }
@@ -647,7 +572,7 @@ final class ShareExtensionViewModel: ObservableObject {
     }
 
     private func firstFreeInstalledLC() -> String? {
-        for scheme in LCSharedUtils.lcUrlSchemes() ?? [] {
+        for scheme in LCSharedUtils.lcUrlSchemes() {
             guard
                 let url = URL(string: "\(scheme)://"),
                 LCShareExtensionLauncher.canOpenURL(fromShareExtension: url)
@@ -662,7 +587,24 @@ final class ShareExtensionViewModel: ObservableObject {
         return nil
     }
     
-    private static func isSafeSingleComponent(_ value: String) -> Bool {
-        !value.isEmpty && value != "." && value != ".." && !value.contains("/") && !value.contains("\0")
+    static func resolvePrivateDocURL(sharedDefaults: UserDefaults?) -> URL? {
+        guard let bookmarkData = sharedDefaults?.data(forKey: "LCLaunchExtensionPrivateDocBookmark") else {
+            return nil
+        }
+        guard let url = resolveBookmarkURL(bookmarkData) else {
+            sharedDefaults?.set(nil, forKey: "LCLaunchExtensionPrivateDocBookmark")
+            return nil
+        }
+        _ = url.startAccessingSecurityScopedResource()
+        return url
+    }
+
+    private static func resolveBookmarkURL(_ bookmarkData: Data) -> URL? {
+        do {
+            var isStale = false
+            return try URL(resolvingBookmarkData: bookmarkData, bookmarkDataIsStale: &isStale)
+        } catch {
+            return nil
+        }
     }
 }

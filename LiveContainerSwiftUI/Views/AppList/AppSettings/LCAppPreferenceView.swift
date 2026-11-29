@@ -6,7 +6,6 @@
 //
 import SwiftUI
 
-@MainActor
 protocol LCAppPreferencesDelegate {
     func get(key: String) -> AnyHashable?
     func set(key: String, val: AnyHashable?)
@@ -131,7 +130,7 @@ struct PSMultiValue: View {
             }
         }
         .onChange(of: realValue) { newValue in
-            delegate.set(key: key, val: newValue)
+            delegate.set(key: key, val: realValue)
         }
     }
 }
@@ -143,19 +142,19 @@ struct PSToggleSwitch: View {
     let trueValue : AnyHashable
     let falseValue : AnyHashable
     let delegate : LCAppPreferencesDelegate
-    @State var realValue : Bool
+    @State var realValue : Bool = false
     
     init(title: String, key: String, defaultValue: AnyHashable, trueValue: AnyHashable?, falseValue: AnyHashable?, delegate: LCAppPreferencesDelegate) {
         self.title = title
         self.key = key
         self.defaultValue = defaultValue
         self.delegate = delegate
-        let trueVal = trueValue ?? true as AnyHashable
-        let falseVal = falseValue ?? false as AnyHashable
-        self.trueValue = trueVal
-        self.falseValue = falseVal
+        self.trueValue = trueValue ?? true as AnyHashable
+        self.falseValue = falseValue ?? false as AnyHashable
         let currentValue = delegate.get(key: key) ?? defaultValue
-        self._realValue = State(initialValue: currentValue == trueVal)
+        if currentValue == self.trueValue {
+            _realValue = State(initialValue: true)
+        }
     }
     
     var body: some View {
@@ -237,31 +236,25 @@ struct PSGroup: View {
 struct AppPreferencePageView : View {
     let preferencePlistURL : URL
     
-    @State var children : [AnyView]
+    @State var children : [AnyView] = []
     @State var errorInfo : String?
 
     init(preferencePlistURL : URL, bundleId : String, containerURL : URL, settingsBundle: Bundle) {
         var children : [AnyView] = []
         self.preferencePlistURL = preferencePlistURL
         guard let dict = NSMutableDictionary(contentsOf: preferencePlistURL) else {
-            self._children = State(initialValue: [])
-            self._errorInfo = State(initialValue: "Failed to load preference.")
+            errorInfo = "Failed to load preference."
             return
         }
         guard let items = dict["PreferenceSpecifiers"] as? [[String:Any]] else {
-            self._children = State(initialValue: [])
-            self._errorInfo = State(initialValue: "Failed to load preference.")
+            errorInfo = "Failed to load preference."
             return
         }
         let suiteName = dict["ApplicationGroupContainerIdentifier"] as? String ?? bundleId
         let stringTable = dict["StringsTable"] as? String ?? nil
         
-        guard let userDefaults = UserDefaults()._init(withSuiteName: suiteName, container: containerURL) else {
-            self._children = State(initialValue: [])
-            self._errorInfo = State(initialValue: "Failed to initialize app preferences store.")
-            return
-        }
-        let delegate = AppPreferenceModel(settingsBundle: settingsBundle, userDefaults: userDefaults, table: stringTable)
+        let userDefaults = UserDefaults()._init(withSuiteName: suiteName, container: containerURL)!
+        let delegate = AppPreferenceModel(settingsBundle: settingsBundle, userDefaults:userDefaults, table: stringTable)
         
         var currGroup : [String:Any]? = nil
         var currGroupChildren : [AnyView] = []
@@ -324,15 +317,10 @@ struct AppPreferencePageView : View {
             children.append(AnyView(currView))
         }
         self._children = State(initialValue: children)
-        self._errorInfo = State(initialValue: nil)
     }
     
     var body: some View {
             Form {
-                if let errorInfo {
-                    Text(errorInfo)
-                        .foregroundStyle(.secondary)
-                }
                 ForEach(children.indices, id: \.self) { i in
                     children[i]
                 }
@@ -341,14 +329,24 @@ struct AppPreferencePageView : View {
     }
 }
 
-@MainActor
-final class AppPreferenceModel: LCAppPreferencesDelegate {
+class AppPreferenceModel: LCAppPreferencesDelegate {
     let settingsBundle : Bundle
     let userDefaults : UserDefaults
     let table : String?
-    private lazy var enBundle : Bundle? = {
-        settingsBundle.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:))
-    }()
+    private static var _enBundle : Bundle?
+    private static var _enBundleFound = false
+    private var enBundle : Bundle? {
+        if AppPreferenceModel._enBundleFound {
+            return AppPreferenceModel._enBundle;
+        }
+        let language = "en"
+        if let path = settingsBundle.path(forResource:language, ofType: "lproj") {
+            let bundle = Bundle(path: path)
+            AppPreferenceModel._enBundle = bundle
+        }
+        AppPreferenceModel._enBundleFound = true
+        return AppPreferenceModel._enBundle
+    }
     
     init(settingsBundle: Bundle, userDefaults: UserDefaults, table: String?) {
         self.settingsBundle = settingsBundle

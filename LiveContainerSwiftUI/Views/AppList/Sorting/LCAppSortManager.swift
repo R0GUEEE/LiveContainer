@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 import Combine
 
-enum AppSortType: String, CaseIterable, Sendable {
+enum AppSortType: String, CaseIterable {
     case defaultOrder = "default"
     case alphabetical = "alphabetical"
     case reverseAlphabetical = "reverse_alphabetical"
@@ -57,10 +57,9 @@ enum AppSortType: String, CaseIterable, Sendable {
 }
 
 /// Manages the state and logic for sorting the list of applications.
-@MainActor
 class LCAppSortManager: ObservableObject {
     
-    static let shared: LCAppSortManager = LCAppSortManager()
+    static var shared: LCAppSortManager = LCAppSortManager()
     
     @AppStorage("LCAppSortType", store: LCUtils.appGroupUserDefault) var appSortType: AppSortType = .defaultOrder {
         didSet {
@@ -177,63 +176,6 @@ class LCAppSortManager: ObservableObject {
         }
     }
     
-    func moveCustomSortApp(_ draggingApp: LCAppModel, before targetApp: LCAppModel, visibleApps: [LCAppModel], hiddenApps: [LCAppModel]) {
-        moveCustomSortApp(draggingApp, targetApp: targetApp, visibleApps: visibleApps, hiddenApps: hiddenApps) { apps, sourceIndex, targetApp in
-            let movingApp = apps.remove(at: sourceIndex)
-            guard let destinationIndex = apps.firstIndex(of: targetApp) else {
-                return
-            }
-            apps.insert(movingApp, at: destinationIndex)
-        }
-    }
-    
-    func moveCustomSortApp(_ draggingApp: LCAppModel, after targetApp: LCAppModel, visibleApps: [LCAppModel], hiddenApps: [LCAppModel]) {
-        moveCustomSortApp(draggingApp, targetApp: targetApp, visibleApps: visibleApps, hiddenApps: hiddenApps) { apps, sourceIndex, targetApp in
-            let movingApp = apps.remove(at: sourceIndex)
-            guard let destinationIndex = apps.firstIndex(of: targetApp) else {
-                return
-            }
-            apps.insert(movingApp, at: destinationIndex + 1)
-        }
-    }
-    
-    func moveCustomSortApp(_ draggingApp: LCAppModel, toDestinationIndex destinationIndex: Int, in apps: [LCAppModel], visibleApps: [LCAppModel], hiddenApps: [LCAppModel]) {
-        guard let sourceIndex = apps.firstIndex(of: draggingApp),
-              destinationIndex != sourceIndex,
-              destinationIndex != sourceIndex + 1 else {
-            return
-        }
-        
-        if destinationIndex >= apps.count {
-            guard let targetApp = apps.last else {
-                return
-            }
-            moveCustomSortApp(draggingApp, after: targetApp, visibleApps: visibleApps, hiddenApps: hiddenApps)
-            return
-        }
-        
-        moveCustomSortApp(draggingApp, before: apps[destinationIndex], visibleApps: visibleApps, hiddenApps: hiddenApps)
-    }
-    
-    private func moveCustomSortApp(_ draggingApp: LCAppModel, targetApp: LCAppModel, visibleApps: [LCAppModel], hiddenApps: [LCAppModel], move: (inout [LCAppModel], Int, LCAppModel) -> Void) {
-        var visibleSortedApps = getSortedApps(visibleApps, sortType: appSortType, customSortOrder: customSortOrder)
-        var hiddenSortedApps = getSortedApps(hiddenApps, sortType: appSortType, customSortOrder: customSortOrder)
-        
-        if let sourceIndex = visibleSortedApps.firstIndex(of: draggingApp),
-           visibleSortedApps.contains(targetApp) {
-            move(&visibleSortedApps, sourceIndex, targetApp)
-        } else if let sourceIndex = hiddenSortedApps.firstIndex(of: draggingApp),
-                  hiddenSortedApps.contains(targetApp) {
-            move(&hiddenSortedApps, sourceIndex, targetApp)
-        } else {
-            return
-        }
-        
-        customSortOrder = (visibleSortedApps + hiddenSortedApps)
-            .compactMap { getUniqueIdentifier(for: $0) }
-        appSortType = .custom
-    }
-    
     private func sortByCustomOrder(_ appList: [LCAppModel], customSortOrder: [String]) -> [LCAppModel] {
         if customSortOrder.isEmpty {
             return appList.sorted { $0.appInfo.displayName().localizedStandardCompare($1.appInfo.displayName()) == .orderedAscending }
@@ -252,21 +194,6 @@ class LCAppSortManager: ObservableObject {
         sortedApps.append(contentsOf: remainingApps)
         
         return sortedApps
-    }
-
-    func updateBundleIdentifier(oldBundleId: String, newBundleId: String, relativeBundlePath: String) {
-        let oldKey = "\(oldBundleId):\(relativeBundlePath)"
-        let newKey = "\(newBundleId):\(relativeBundlePath)"
-        if let index = customSortOrder.firstIndex(of: oldKey) {
-            customSortOrder[index] = newKey
-        }
-    }
-
-    func refreshSort() {
-        sortedApps = getSortedApps(DataManager.shared.model.apps, sortType: appSortType, customSortOrder: customSortOrder)
-        if DataManager.shared.model.isHiddenAppUnlocked {
-            sortedHiddenApps = getSortedApps(DataManager.shared.model.hiddenApps, sortType: appSortType, customSortOrder: customSortOrder)
-        }
     }
     
 }

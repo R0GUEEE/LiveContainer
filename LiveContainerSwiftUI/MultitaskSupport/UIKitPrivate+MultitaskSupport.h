@@ -10,64 +10,6 @@
 
 extern const UIApplication *UIApp;
 
-// Forward-declared rather than imported from LiveContainer/utils.h or
-// TweakLoader/utils.h (where the category is actually implemented): this
-// header is included from multiple targets with different header search
-// paths — notably LiveProcess, via LiveProcessHandler.h ->
-// LCMultitaskXPCService.h -> here — and at least one of those targets never
-// imports either utils.h. A plain interface re-declaration (matching what
-// each target's own utils.h already declares) makes the signature visible
-// here without coupling this header to one target's file layout.
-@interface NSUserDefaults (LCForceLandscapeModeSharedDefaultsForwardDecl)
-+ (instancetype)lcSharedDefaults;
-@end
-
-// Force Landscape Mode: single source of truth for the portrait-aspect
-// constrained content rect within a given available area. This formula used
-// to be hand-copied at four separate call sites across AppSceneViewController
-// and DecoratedAppSceneViewController (initial scene settings, per-frame
-// layout, the debounced settings-frame update, and the windowed/maximized
-// resize path) — each written slightly differently (some against .frame,
-// some against .bounds, some before/after dividing by scaleRatio). That kind
-// of duplication is exactly what let the letterbox drift out of sync between
-// windowed, maximized, and initial-launch states whenever only one copy got
-// fixed. Every call site should route through this instead of recomputing it.
-static inline CGRect LCLandscapeLetterboxedRect(CGRect availableBounds) {
-    CGFloat availW = availableBounds.size.width;
-    CGFloat availH = availableBounds.size.height;
-    if (availW <= 0 || availH <= 0) return availableBounds;
-    // Roughly a typical iPad portrait proportion (3:4), not a phone aspect
-    // (9:16) -- this confines a portrait-only iPad app to its own natural
-    // portrait shape, smaller and centered within the landscape tile, rather
-    // than pretending to be a phone.
-    CGFloat targetW = MIN(availW, availH * (3.0 / 4.0));
-    CGFloat offsetX = availableBounds.origin.x + (availW - targetW) / 2.0;
-    return CGRectMake(offsetX, availableBounds.origin.y, targetW, availH);
-}
-
-// appId scopes the check per app, since multitasking can have several guest
-// apps active simultaneously — a single global flag would let one app's
-// launch (or exit-triggered relaunch) silently flip this for every other
-// app already running in a different tile. Each AppSceneViewController
-// already knows its own bundleId, so callers should always pass that.
-static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
-    NSString *normalizedAppId = appId;
-    // Some multitask call sites end up passing the on-disk bundle folder
-    // name (e.g. "com.example.App.app", note the trailing ".app") instead
-    // of the plain bundle identifier the toggle was actually written under
-    // (see LCAppModel.swift, which scopes the key by the plain
-    // bundleIdentifier()). Real bundle identifiers never legitimately end
-    // in ".app", so stripping it here means this lookup always matches the
-    // key that was actually written, regardless of which form a given
-    // caller happens to have on hand. Without this, the host side always
-    // read back false even when the guest side correctly saw the toggle on.
-    if ([normalizedAppId hasSuffix:@".app"]) {
-        normalizedAppId = [normalizedAppId substringToIndex:normalizedAppId.length - 4];
-    }
-    NSString *key = [NSString stringWithFormat:@"LCForceLandscapeMode_%@", normalizedAppId ?: @""];
-    return [NSUserDefaults.lcSharedDefaults boolForKey:key];
-}
-
 @interface LSResourceProxy : NSObject
     @property (setter=_setLocalizedName:,nonatomic,copy) NSString *localizedName;
 @end
@@ -104,7 +46,7 @@ static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
 
 // FrontBoard
 
-@class RBSProcessIdentity, FBProcessExecutableSlice, UIMutableApplicationSceneClientSettings, UIMutableScenePresentationContext, UIScenePresentationManager, _UIScenePresenter, _UIScenePresenterOwner, _UISceneEventDeferringHostComponent, _UISceneRelationshipManagementHostComponent, FBSSceneTransitionContext;
+@class RBSProcessIdentity, FBProcessExecutableSlice, UIMutableApplicationSceneClientSettings, UIMutableScenePresentationContext, UIScenePresentationManager, _UIScenePresenter, _UISceneEventDeferringHostComponent, _UISceneRelationshipManagementHostComponent;
 
 @interface FBApplicationProcessLaunchTransaction : BSTransaction
 - (instancetype) initWithProcessIdentity:(RBSProcessIdentity *)identity executionContextProvider:(id)providerBlock;
@@ -132,14 +74,6 @@ static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
 -(id)copyWithZone:(NSZone*)arg1 ;
 @end
 
-@interface FBSSceneIdentityToken : NSObject
-- (NSString *)stringRepresentation;
-@end
-
-@interface FBSScene : NSObject
-- (FBSSceneIdentityToken *)identityToken;
-@end
-
 @interface FBProcess : NSObject
 - (id)name;
 @end
@@ -147,13 +81,11 @@ static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
 @interface FBScene : NSObject
 @property(nonatomic, assign, readonly) _UISceneRelationshipManagementHostComponent *_relationshipManagementHostComponent API_AVAILABLE(ios(17.4));
 @property(nonatomic, readonly) id delegate;
-- (NSString *)identifier;
-- (FBSSceneIdentityToken *)identityToken;
 - (FBProcess *)clientProcess;
 - (UIScenePresentationManager *)uiPresentationManager;
+- (void)_performUpdateWithoutActivation:(void (^)(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context))updateBlock;
 - (void)updateSettings:(UIMutableApplicationSceneSettings *)settings withTransitionContext:(id)context completion:(id)completion;
 - (void)updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))arg1;
-- (void)_performUpdateWithoutActivation:(void (^)(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context))updateBlock;
 - (void)updateSettingsWithTransitionBlock:(UIApplicationSceneTransitionContext *(^)(/* FBSMutableSceneSettings * */ id settings))transitionBlock;
 - (void)addExtension:(Class)extension;
 - (void)configureParameters:(void(^)(FBSMutableSceneParameters *parameters))parametersBlock;
@@ -198,20 +130,6 @@ static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
 @end
 
 @interface RBSTarget : NSObject
-+ (instancetype)targetWithPid:(pid_t)pid environmentIdentifier:(NSString *)identifier;
-+ (instancetype)targetWithPid:(pid_t)pid;
-+ (instancetype)targetWithPid:(pid_t)pid environmentIdentifier:(NSString *)environmentIdentifier;
-@end
-
-@interface RBSDomainAttribute : NSObject
-+ (instancetype)attributeWithDomain:(NSString *)domain name:(NSString *)name;
-+ (instancetype)attributeWithDomain:(NSString *)domain name:(NSString *)name sourceEnvironment:(NSString *)env;
-@end
-
-@interface RBSAssertion : NSObject
-- (instancetype)initWithExplanation:(NSString *)explanation target:(RBSTarget *)target attributes:(NSArray *)attributes;
-- (BOOL)acquireWithError:(NSError **)error;
-- (void)invalidate;
 @end
 
 @interface UIApplicationSceneSpecification : FBSSceneSpecification
@@ -232,12 +150,6 @@ static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
 
 @interface FBScene (a)
 - (UIApplicationSceneSettings*)settings;
-- (UIApplicationSceneClientSettings*)clientSettings;
-@end
-
-@interface UIApplicationSceneClientSettings(Multitask)
-- (BOOL)statusBarHidden;
-- (BOOL)homeIndicatorAutoHidden;
 @end
 
 @interface UIMutableApplicationSceneSettings(Multitask)
@@ -284,7 +196,6 @@ static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
 + (instancetype)sharedInstance;
 - (FBScene *)createSceneWithDefinition:(id)def initialParameters:(id)params;
 -(void)destroyScene:(id)arg1 withTransitionContext:(id)arg2 ;
-- (FBScene *)sceneFromIdentityTokenStringRepresentation:(NSString *)token;
 @end
 
 @interface FBSSceneSettingsDiff : NSObject
@@ -322,19 +233,13 @@ API_AVAILABLE(ios(17.0))
 - (void)addScene:(id)scene;
 @end
 
-@interface UIScenePresentationManager : NSObject {
-    id _keyboardProxyLayerManager;
-    id _scene;
-    _UIScenePresenterOwner *_scenePresenterOwner;
-};
+@interface UIScenePresentationManager : NSObject
 - (instancetype)_initWithScene:(FBScene *)scene;
 - (_UIScenePresenter *)createPresenterWithIdentifier:(NSString *)identifier;
-- (_UIScenePresenter *)_presenterWithIdentifier:(NSString *)identifier;
 @end
 
 @interface _UIScenePresenterOwner : NSObject
 - (instancetype)initWithScenePresentationManager:(UIScenePresentationManager *)manager context:(FBScene *)scene;
-- (_UIScenePresenter *)activePrioritizedPresenter;
 @end
 
 @interface _UIScenePresentationView : UIView
@@ -378,66 +283,9 @@ API_AVAILABLE(ios(17.0))
 @interface UIMutableScenePresentationContext : UIScenePresentationContext
 @property(nonatomic, assign) NSUInteger appearanceStyle;
 @end
-@interface UIMutableScenePresentationContext(LiveContainerHooks)
-- (void)_setVisibilityPropagationEnabled:(BOOL)enabled;
-@end
 
 @interface UIViewController(Private)
 - (void)viewDidMoveToWindow:(UIWindow *)window shouldAppearOrDisappear:(BOOL)appear;
-@end
-
-@protocol BSServiceConnectionEndpointInjectorConfiguring
-@required
-- (void)setAdditionalAttributes:(NSArray *)arg1;
-- (void)setDomain:(NSString *)arg1;
-- (void)setInheritingEnvironment:(NSString *)arg1;
-- (void)setInstance:(NSString *)arg1;
-- (void)setService:(NSString *)arg1;
-- (void)setTarget:(id)arg1;
-@end
-
-@interface BSServiceConnectionEndpointInjector : NSObject
-+ (instancetype)injectorWithConfigurator:(void (^)(id<BSServiceConnectionEndpointInjectorConfiguring>))configurator;
-- (void)invalidate;
-@end
-
-@interface RBSEndowmentGrant : NSObject
-+ (instancetype)grantWithNamespace:(NSString *)ns endowment:(id)endowment;
-@end
-@interface RBSHereditaryGrant : NSObject
-+ (instancetype)grantWithNamespace:(NSString *)ns sourceEnvironment:(NSString *)source attributes:(id)attrs;
-@end
-
-@interface UIKBArbiterClientFocusContext : NSObject
-- (FBSSceneIdentityToken *)sceneIdentity;
-@end
-
-@protocol UIKeyboardArbitration <NSObject>
-- (void)focusApplicationWithProcessIdentifier:(int)pid context:(UIKBArbiterClientFocusContext *)context stealingKeyboard:(BOOL)steal onCompletion:(void (^)(BOOL success))completion;
-@end
-
-@interface _UIRemoteKeyboards : NSObject
-+ (instancetype)sharedRemoteKeyboards;
-- (id<UIKeyboardArbitration>)proxy;
-- (void)startConnection;
-@end
-
-@interface UIScene(Private2)
-- (FBSScene *)_FBSScene;
-@end
-
-@interface _UIVisibilityPropagationInteraction : NSObject
-+ (instancetype)interactionWithPID:(pid_t)pid environmentIdentifier:(id)identifier;
-- (void)_setVisibilityPropagationEnabled:(uint64_t)enabled;
-@end
-
-@interface _UIKeyboardChangedInformation : NSObject
-- (NSString *)sourceSceneIdentityString;
-@end
-
-@interface _UISceneRelationshipManagementHostComponent : NSObject {
-    @public _UIScenePresenter *_prioritizedPresenter;
-};
 @end
 
 /// The following private API is used to properly configure keyboard focus for iOS 17.4+
@@ -455,7 +303,7 @@ API_AVAILABLE(ios(17.0))
 - (void)_applyOverridesToHostedSceneSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)applyViewGeometryToSettings:(UIMutableApplicationSceneSettings *)settings API_AVAILABLE(ios(19.0));
 @end
-// Keep the class available on all versions for quick null check
+API_AVAILABLE(ios(17.0))
 @interface _UISceneHostingController : NSObject
 - (instancetype)initWithAdvancedConfiguration:(_UISceneHostingControllerAdvancedConfiguration *)config API_AVAILABLE(ios(17.4));
 //- (instancetype)initWithProcessIdentity:(RBSProcessIdentity *)identity sceneSpecification:(FBSSceneSpecification *)spec API_AVAILABLE(ios(17.0));
